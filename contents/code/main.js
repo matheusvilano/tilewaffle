@@ -25,12 +25,13 @@
 //      off by default), mirroring KWin's native tiling padding. KWin already
 //      ships Custom Quick Tile shortcuts that gap natively, so this is an extra
 //      for the classic 8-zone quick tiles (see KDE 530079).
-//   7. Opt-in dynamic layout (useDynamicTilingLayout, off by default): reshape
-//      the tile tree so the number of tiles tracks the window count, capped at
-//      4 (landscape) / 2 (portrait), in the canonical forms (landscape: full;
-//      side-by-side; one left + two stacked right; 2x2 grid; portrait: full;
-//      top/bottom). It grows by splitting a leaf and shrinks by removing an
-//      empty leaf; it never removes a tile that holds a window.
+//   7. Opt-in dynamic layout (useDynamicTilingLayout, off by default): keep the
+//      tile tree in the canonical form for the window count, capped at 4
+//      (landscape) / 2 (portrait) (landscape: full; side-by-side; one left +
+//      two stacked right; 2x2 grid; portrait: full; top/bottom). It reconciles
+//      by collapsing to one tile, regrowing to the canonical form, and
+//      redistributing the windows one-per-tile -- idempotent and self-healing,
+//      and applied to every virtual desktop.
 
 let interactive = false;    // a manual move/resize is in progress
 let placing = false;        // we are mid auto-tile (suppresses feedback loops)
@@ -38,7 +39,6 @@ let swapping = false;       // we are mid swap (suppresses feedback loops)
 const paddingConnected = []; // custom roots whose paddingChanged we already wired
 const lastTile = {};          // window internalId -> tile (or null)
 const lastOutput = {};        // window internalId -> output (for cross-screen ops)
-const dragFrom = {};          // window internalId -> tile at drag start (or null)
 
 // ---------------------------------------------------------------------------
 // Configuration
@@ -297,14 +297,18 @@ function moveToDesktopAndTile(win, desktop, slot) {
     return true;
 }
 
-// Place a window into the first free tile, searching in this order:
+// Place a newly added window.
+//
+// Dynamic tiling ON: pick a desktop with room (own first, then other existing
+// desktops, then a new one) and reconcile that screen, which tiles the window
+// and reshapes the layout into the canonical form. If there is no room anywhere
+// the window is left floating.
+//
+// Dynamic tiling OFF: place into the first free tile, searching in this order:
 //   1. the window's own desktop (active screen first);
-//   2. (dynamic layout, opt-in) grow that monitor's layout by one tile if it is
-//      under the cap, and place the window in the new slot;
-//   3. any other EXISTING virtual desktop with a free slot (desktop order) --
-//      the window is moved there and the view follows it;
-//   4. a newly created virtual desktop (opt-in);
-//   5. floating.
+//   2. any other EXISTING virtual desktop with a free slot (desktop order);
+//   3. a newly created virtual desktop (opt-in);
+//   4. floating.
 function autoTileWindow(win) {
     if (!autoTileAllowed(win)) return;
     const startDesktop = (win.desktops && win.desktops.length > 0)
@@ -312,15 +316,15 @@ function autoTileWindow(win) {
         : workspace.currentDesktop;
     placing = true;
     try {
-        // 1. A free tile on the window's own desktop.
+        if (useDynamicTilingLayout()) {
+            dynamicAutoTile(win, startDesktop); // handles placement + layout
+            return;
+        }
+
+        // Non-dynamic: the usual free-tile search.
         const own = findFreeTile(startDesktop);
         if (own) { placeInTile(win, own.tile, own.output); return; }
 
-        // 2. (dynamic layout) grow this monitor's layout if it is under the
-        //    cap (4 landscape / 2 portrait) and tile the window in the new slot.
-        if (useDynamicTilingLayout() && growAndPlace(win, startDesktop)) return;
-
-        // 3. A free tile on another existing virtual desktop.
         const desktops = workspace.desktops || [];
         for (let i = 0; i < desktops.length; i++) {
             const d = desktops[i];
@@ -329,11 +333,10 @@ function autoTileWindow(win) {
             if (slot && moveToDesktopAndTile(win, d, slot)) return;
         }
 
-        // 4. No free slot on any existing desktop: optionally create one.
         if (autoCreateVirtualDesktopsEnabled()) {
             if (createDesktopAndTile(win)) return;
         }
-        // 5. Leave it floating.
+        // else: leave it floating.
     } finally {
         placing = false;
     }
@@ -409,37 +412,37 @@ function onScreenMoved(win) {
     if (placing || swapping) return;
     if (interactive) return; // a manual drag is placing it on purpose
     if (!autoTileAllowed(win)) return;
+    if (!useDynamicTilingLayout()) return; // non-dynamic: leave it native
     const dstOutput = win.output;
     if (!dstOutput) return;
     const desktop = (win.desktops && win.desktops.length > 0)
         ? win.desktops[0]
         : workspace.currentDesktop;
-    const dstRoot = customRootFor(dstOutput, desktop);
-    if (!dstRoot) return;
 
     // Where the window came from: its screen and the tile it held there.
     const srcOutput = lastOutput[win.internalId];
     const srcTile = lastTile[win.internalId] || null;
 
+    const wasPlacing = placing;
     placing = true;
     try {
-        const dstFree = freeLeafTiles(dstRoot);
-        if (dstFree.length) {
-            // Destination has room: tile the window there, then shrink the
-            // source (its now-empty tile is merged away, the rest reflows).
-            placeInTile(win, dstFree[0], dstOutput);
-            if (useDynamicTilingLayout() && srcOutput && srcOutput.name !== dstOutput.name) {
-                const srcRoot = customRootFor(srcOutput, desktop);
-                if (srcRoot) shrinkLayout(srcRoot, win);
+        const cap = capFor(win);
+        if (tiledCount(dstOutput, desktop) < cap) {
+            // Destination has room: tile the window there, then reconcile the
+            // source (its now-empty slot is merged away, the rest reflows).
+            reconcileScreen(dstOutput, desktop, win);
+            if (srcOutput && srcOutput.name !== dstOutput.name) {
+                reconcileScreen(srcOutput, desktop);
             }
         } else {
             // Destination is full: swap with the occupant of its last tile.
-            const leaves = allLeafTiles(dstRoot);
+            const dstRoot = customRootFor(dstOutput, desktop);
+            const leaves = dstRoot ? allLeafTiles(dstRoot) : [];
             const lastLeaf = leaves[leaves.length - 1] || null;
             if (lastLeaf) swapAcrossScreens(win, lastLeaf, dstOutput, srcOutput, srcTile);
         }
     } finally {
-        placing = false;
+        placing = wasPlacing;
     }
     lastOutput[win.internalId] = dstOutput;
 }
@@ -549,14 +552,18 @@ function regapAll() {
 // ---------------------------------------------------------------------------
 // Dynamic tiling layout (feature 7, opt-in, off by default)
 //
-// Reshapes the tile tree so the number of tiles tracks the number of windows,
-// capped at 4 (landscape) / 2 (portrait), in the canonical forms:
+// Keeps each screen's tile tree in the canonical form for its window count,
+// capped at 4 (landscape) / 2 (portrait):
 //   landscape: 1 full; 2 side-by-side; 3 = one left + two stacked right;
 //              4 = a 2x2 grid.
 //   portrait:  1 full; 2 top/bottom.
-// It grows by splitting one leaf (making a free slot) and shrinks by removing
-// one EMPTY leaf (KWin merges and reflows the rest). It never removes a tile
-// that holds a window, and any failure simply leaves the layout as it was.
+//
+// It is idempotent and state-independent: on any change it collapses the tree
+// to a single tile, regrows it to the canonical form for the current window
+// count, and redistributes the windows one-per-tile. Because it rebuilds from
+// a known-good base rather than tweaking the existing shape, it self-heals no
+// matter how broken the layout got, and it applies per (screen, desktop) so
+// every virtual desktop follows the rules.
 // ---------------------------------------------------------------------------
 function useDynamicTilingLayout() {
     return readBool("useDynamicTilingLayout", false);
@@ -588,179 +595,241 @@ function monitorIsLandscape(win) {
     }
 }
 
-function maxTilesFor(win) {
-    return monitorIsLandscape(win) ? 4 : 2;
+// Max tiles (the cap) for a screen, from its orientation.
+function capFor(refWin) {
+    return monitorIsLandscape(refWin) ? 4 : 2;
 }
 
-function leafX(tile) {
-    const g = tile.absoluteGeometry;
+function leafGeomX(leaf) {
+    const g = leaf.absoluteGeometry;
     return (g && typeof g.x === "number") ? g.x : 0;
 }
 
-// Grow the layout by one tile toward the next canonical form and return the new
-// free leaf. Returns null when the layout is already at the cap or the split
-// could not be made (in which case the caller falls back to the usual path).
-function growLayout(root, win) {
-    const leaves = allLeafTiles(root);
-    const n = leaves.length;
-    if (!n) return null;
-    const landscape = monitorIsLandscape(win);
-    if (n >= maxTilesFor(win)) return null; // at the cap: no room to grow
-    let target = null;
-    let dir = 0;
-    if (n === 1) {
-        // 1 -> 2: split the full tile.
-        target = leaves[0];
-        dir = landscape ? TILE_DIR.Horizontal : TILE_DIR.Vertical;
-    } else if (landscape) {
-        // 2 -> 3: split the right tile (top/bottom).  3 -> 4: split the left.
-        const sorted = leaves.slice().sort(function (a, b) { return leafX(a) - leafX(b); });
-        target = (n === 2) ? sorted[n - 1] : sorted[0];
-        dir = TILE_DIR.Vertical;
-    } else {
-        return null; // portrait is capped at 2; n === 1 is already handled
-    }
-    if (!target) return null;
-    try {
-        target.split(dir);
-    } catch (e) {
-        print("LonyTiles: grow split failed: " + e);
-        return null;
-    }
-    // The split produced a new empty leaf; return it so the caller can place
-    // the window there.
-    return allLeafTiles(root)
-        .filter(function (l) { return (l.windows || []).length === 0; })[0] || null;
-}
-
-// Remove one leaf whose parent still has a sibling, so KWin merges the pair and
-// reflows the remaining windows. `accepts(leaf)` decides which leaves may be
-// removed (e.g. only empty ones when shrinking, any when resetting). Returns
-// true if it removed a leaf.
-function removeMergeableLeaf(root, accepts) {
-    const leaves = allLeafTiles(root);
-    const mergeable = leaves.filter(function (l) {
-        if (!accepts(l)) return false;
-        const p = l.parent;
-        return p && (p.tiles || []).length >= 2;
+// The windows currently tiled under root, in READING order (top-to-bottom, then
+// left-to-right) by the position of the tile that holds each one. A floating
+// window (no tile) is not included. Visits every tile (not just leaves) because
+// a window can sit in a layout tile (KWin keeps it there when that leaf is
+// split); a self-healing reconcile must count and re-place those too. Reading
+// order keeps a window's relative position when the layout is rebuilt.
+function collectTiledWindows(root) {
+    const pairs = [];
+    (function visit(tile) {
+        if (!tile) return;
+        (tile.windows || []).forEach(function (w) {
+            if (w) pairs.push([w, tile]);
+        });
+        (tile.tiles || []).forEach(visit);
+    })(root);
+    pairs.sort(function (a, b) {
+        const ga = a[1].absoluteGeometry, gb = b[1].absoluteGeometry;
+        const ya = (ga && typeof ga.y === "number") ? ga.y : 0;
+        const yb = (gb && typeof gb.y === "number") ? gb.y : 0;
+        if (Math.abs(ya - yb) > 4) return ya - yb;
+        const xa = (ga && typeof ga.x === "number") ? ga.x : 0;
+        const xb = (gb && typeof gb.x === "number") ? gb.x : 0;
+        return xa - xb;
     });
-    if (!mergeable.length) return false; // nothing to merge away
-    // Prefer undoing a vertical (stacked) split first.
-    let candidate = mergeable[0];
-    for (let i = 0; i < mergeable.length; i++) {
-        const p = mergeable[i].parent;
-        if (p && (p.layoutDirection === TILE_DIR.Vertical || p.layoutDirection === "Vertical")) {
-            candidate = mergeable[i];
-            break;
-        }
-    }
-    try {
-        candidate.remove();
-        return true;
-    } catch (e) {
-        print("LonyTiles: remove tile failed: " + e);
-        return false;
-    }
+    const wins = [];
+    pairs.forEach(function (p) { if (wins.indexOf(p[0]) < 0) wins.push(p[0]); });
+    return wins;
 }
 
-// Shrink the layout by one tile: remove the empty tile left by a closed window
-// (the removed window is excluded from the "empty" test, since at the moment
-// windowRemoved fires KWin may still list it on the leaf).
-function shrinkLayout(root, exceptWin) {
-    return removeMergeableLeaf(root, function (l) {
-        return (l.windows || []).filter(function (w) { return w !== exceptWin; }).length === 0;
+// Number of windows tiled on a given output + desktop (0 if there is no root).
+function tiledCount(output, desktop) {
+    const root = customRootFor(output, desktop);
+    if (!root) return 0;
+    return collectTiledWindows(root).length;
+}
+
+function minByX(root) {
+    const leaves = allLeafTiles(root);
+    if (!leaves.length) return null;
+    let best = leaves[0];
+    for (let i = 1; i < leaves.length; i++) {
+        if (leafGeomX(leaves[i]) < leafGeomX(best)) best = leaves[i];
+    }
+    return best;
+}
+
+function maxByX(root) {
+    const leaves = allLeafTiles(root);
+    if (!leaves.length) return null;
+    let best = leaves[0];
+    for (let i = 1; i < leaves.length; i++) {
+        if (leafGeomX(leaves[i]) > leafGeomX(best)) best = leaves[i];
+    }
+    return best;
+}
+
+// Leaves in reading order: top-to-bottom first, then left-to-right.
+function sortLeaves(root) {
+    return allLeafTiles(root).sort(function (a, b) {
+        const ga = a.absoluteGeometry, gb = b.absoluteGeometry;
+        const ya = (ga && typeof ga.y === "number") ? ga.y : 0;
+        const yb = (gb && typeof gb.y === "number") ? gb.y : 0;
+        if (Math.abs(ya - yb) > 4) return ya - yb;
+        return leafGeomX(a) - leafGeomX(b);
     });
 }
 
-// Collapse a screen's tile layout down to a single full-screen tile by
-// repeatedly merging away leaves (windows included, so we actually reach one
-// tile). Used when dynamic tiling is (re)enabled so the layout starts fresh.
-function resetLayoutToSingleTile(root) {
+// Collapse the tree so the root is the only leaf. Removing a leaf floats any
+// window in it (KWin unmanages it); the caller re-places the windows.
+// Idempotent: if the root is already the only leaf, this is a no-op.
+function collapseToRoot(root) {
     let guard = 0;
-    while (guard++ < 32) {
-        if (allLeafTiles(root).length <= 1) break;
-        if (!removeMergeableLeaf(root, function () { return true; })) break;
-    }
-}
-
-// Reset the tile layout on every screen to a single tile (dynamic tiling is
-// turning on / was just enabled on load).
-function resetLayouts() {
-    if (!useDynamicTilingLayout()) return;
-    const desktop = workspace.currentDesktop;
-    if (!desktop) return;
-    const screens = workspace.screens || [];
-    placing = true;
-    try {
-        for (let i = 0; i < screens.length; i++) {
-            const root = customRootFor(screens[i], desktop);
-            if (root) resetLayoutToSingleTile(root);
+    while (guard++ < 64) {
+        const leaves = allLeafTiles(root).filter(function (l) { return l !== root; });
+        if (!leaves.length) break;
+        let removed = false;
+        for (let i = 0; i < leaves.length; i++) {
+            try {
+                leaves[i].remove();
+                removed = true;
+                break;
+            } catch (e) { /* try the next leaf */ }
         }
-    } finally {
-        placing = false;
+        if (!removed) break; // nothing removable; stop to avoid an infinite loop
     }
 }
 
-// Grow this monitor's layout by one tile and place the window in the new slot.
-function growAndPlace(win, desktop) {
-    const output = win.output;
+// Grow the root (which must be a single full-screen leaf) into N leaves in the
+// canonical form:
+//   landscape: 2 = side-by-side; 3 = one left + two stacked right; 4 = 2x2 grid.
+//   portrait:  2 = top/bottom.
+// No-op when N <= 1. `root.split()` keeps any window the leaf holds and creates
+// a new empty leaf, so the windows are re-placed by the caller's distribute step.
+function regrowToN(root, N, landscape) {
+    if (N <= 1) return;
+    const H = TILE_DIR.Horizontal, V = TILE_DIR.Vertical;
+    if (!landscape) {
+        if (N >= 2) root.split(V); // full -> top/bottom
+        return;
+    }
+    root.split(H); // full -> [left, right]
+    if (N === 2) return;
+    if (N === 3) {
+        maxByX(root).split(V); // split the right leaf -> [left, top-right, bottom-right]
+        return;
+    }
+    // N === 4 (the cap): a 2x2 grid.
+    minByX(root).split(V); // split the left leaf
+    maxByX(root).split(V); // split the right leaf
+}
+
+// Reconcile one screen + desktop into the canonical layout for its window
+// count. This is idempotent and state-independent: no matter what shape the
+// tree is in (drifted, broken, or a fresh single tile), it ends in the correct
+// canonical form. `extraWin` is a window that should be tiled here but is not
+// yet (a newly added or restored one). Returns true if dynamic tiling applied.
+function reconcileScreen(output, desktop, extraWin) {
+    if (!useDynamicTilingLayout()) return false;
     if (!output) return false;
     const root = customRootFor(output, desktop);
-    if (!root) return false;
-    const free = growLayout(root, win);
-    if (!free) return false;
-    placeInTile(win, free, output);
+    if (!root) return false; // no layout on this screen yet
+    const refWin = extraWin || collectTiledWindows(root)[0] || null;
+    if (!refWin) {
+        // No windows at all (and none to add): just make sure it is one tile.
+        collapseToRoot(root);
+        return true;
+    }
+    const landscape = monitorIsLandscape(refWin);
+    const cap = capFor(refWin);
+    let wins = collectTiledWindows(root);
+    if (extraWin && wins.indexOf(extraWin) < 0) wins.push(extraWin);
+    const N = Math.min(wins.length, cap);
+    if (N <= 0) { collapseToRoot(root); return true; }
+    const wasPlacing = placing;
+    placing = true;
+    try {
+        collapseToRoot(root);
+        regrowToN(root, N, landscape);
+        const leaves = sortLeaves(root);
+        for (let i = 0; i < N && i < leaves.length; i++) {
+            const win = wins[i];
+            const leaf = leaves[i];
+            if (!win || !leaf) continue;
+            try {
+                win.tile = leaf; // manage into the leaf (evacuates any other tile)
+            } catch (e) {
+                print("LonyTiles: reconcile place failed: " + e);
+            }
+        }
+    } finally {
+        placing = wasPlacing;
+    }
     return true;
 }
 
-// After a window was closed, merge away the empty tile it left behind so the
-// remaining windows reflow to fill the screen. The removed window may no longer
-// have a valid output/desktops, so work on every screen and fall back to the
-// current desktop; only a screen with a free mergeable leaf actually changes.
-function maybeShrinkLayout(win) {
+// Reconcile every screen on every existing virtual desktop. Used when dynamic
+// tiling is (re)enabled / on load, so ALL desktops follow the rules -- a new
+// desktop starts as a single tile and grows as windows are added.
+function reconcileAll() {
     if (!useDynamicTilingLayout()) return;
-    const desktop = (win && win.desktops && win.desktops.length > 0)
-        ? win.desktops[0]
-        : workspace.currentDesktop;
-    if (!desktop) return;
+    const desktops = workspace.desktops || [];
     const screens = workspace.screens || [];
+    if (!desktops.length || !screens.length) return;
+    const wasPlacing = placing;
     placing = true;
     try {
-        for (let i = 0; i < screens.length; i++) {
-            const root = customRootFor(screens[i], desktop);
-            if (root) shrinkLayout(root, win);
+        for (let d = 0; d < desktops.length; d++) {
+            for (let s = 0; s < screens.length; s++) {
+                reconcileScreen(screens[s], desktops[d]);
+            }
         }
     } finally {
-        placing = false;
+        placing = wasPlacing;
     }
 }
 
-// After a manual drag ends, if the window is no longer in the tile it was
-// dragged from (it was floated, or moved onto a different tile), merge away that
-// now-empty tile so the remaining windows reflow. No-op when dynamic tiling is
-// off, the window was not tiled at drag start, or it was dropped back into its
-// own tile.
-function shrinkIfLeftOldTile(win) {
-    if (!useDynamicTilingLayout()) return;
-    if (!win || !win.internalId) return;
-    const oldTile = dragFrom[win.internalId];
-    delete dragFrom[win.internalId];
-    if (!oldTile) return; // was floating at drag start: no tile to free
-    const stillThere = (oldTile.windows || []).some(function (w) { return w === win; });
-    if (stillThere) return; // dropped back into its own tile: nothing to do
-    const output = lastOutput[win.internalId] || win.output;
-    if (!output) return;
-    const desktop = (win.desktops && win.desktops.length > 0)
-        ? win.desktops[0]
-        : workspace.currentDesktop;
-    const root = customRootFor(output, desktop);
-    if (!root) return;
+// Dynamic-tile a new window: pick a desktop with room (own first, then others,
+// then a new one) and reconcile that screen so the window gets a tile and the
+// layout is in the canonical form. Returns true if the window was tiled.
+function dynamicAutoTile(win, startDesktop) {
+    const output = win.output;
+    if (!output) return false;
+    const cap = capFor(win);
+    const wasPlacing = placing;
     placing = true;
     try {
-        shrinkLayout(root, win);
+        const tryDesktop = function (d) {
+            if (!d) return false;
+            if (!customRootFor(output, d)) return false; // no layout here yet
+            if (tiledCount(output, d) >= cap) return false; // full: no room
+            if (d !== startDesktop) {
+                try {
+                    win.desktops = [d];
+                } catch (e) {
+                    return false;
+                }
+                try { workspace.currentDesktop = d; } catch (e) {}
+            }
+            return reconcileScreen(output, d, win);
+        };
+        // 1. Own desktop.
+        if (tryDesktop(startDesktop)) return true;
+        // 2. Other existing desktops (in order).
+        const desktops = workspace.desktops || [];
+        for (let i = 0; i < desktops.length; i++) {
+            const d = desktops[i];
+            if (d === startDesktop) continue;
+            if (tryDesktop(d)) return true;
+        }
+        // 3. A newly created desktop (opt-in).
+        if (autoCreateVirtualDesktopsEnabled()) {
+            const before = (workspace.desktops || []).length;
+            try {
+                workspace.createDesktop(before, "");
+            } catch (e) {
+                return false;
+            }
+            const descs = workspace.desktops || [];
+            const newDesktop = descs.length > before ? descs[descs.length - 1] : null;
+            if (newDesktop && tryDesktop(newDesktop)) return true;
+        }
     } finally {
-        placing = false;
+        placing = wasPlacing;
     }
+    return false; // no room anywhere; the caller leaves it floating
 }
 
 // ---------------------------------------------------------------------------
@@ -768,15 +837,19 @@ function shrinkIfLeftOldTile(win) {
 // ---------------------------------------------------------------------------
 // KWin keeps a minimized window in its tile (doMinimize() does not unmanage
 // it), so its tile still lists the window and would both block a slot and stop
-// the shrink from seeing an empty leaf. Treat a minimized auto-tile window as
-// gone: free its tile and (dynamic tiling) delete the now-empty tile so the
-// remaining windows reflow to fill the screen. On restore, run it through the
-// usual new-window pipeline so it lands in a free slot (or a grown one).
+// the layout from reflowing. Treat a minimized auto-tile window as gone: free
+// its tile and (dynamic tiling) reconcile the screen so the remaining windows
+// reflow to fill it. On restore, run it through the usual new-window pipeline
+// so it lands in a (reconciled) slot.
 function onMinimizedChanged(win) {
     if (placing || swapping) return;
     if (!win) return;
     if (!autoTileAllowed(win)) return; // leave non-auto-tile windows native
     if (win.minimized) {
+        const output = win.output;
+        const desktop = (win.desktops && win.desktops.length > 0)
+            ? win.desktops[0]
+            : workspace.currentDesktop;
         if (win.tile) {
             try {
                 win.tile = null; // unmanage from its tile, freeing the leaf
@@ -784,7 +857,9 @@ function onMinimizedChanged(win) {
                 print("LonyTiles: untile on minimize failed: " + e);
             }
         }
-        maybeShrinkLayout(win);
+        if (useDynamicTilingLayout() && output) {
+            reconcileScreen(output, desktop);
+        }
     } else {
         autoTileWindow(win);
     }
@@ -879,16 +954,23 @@ function watch(win) {
         if (!interactive) applyGap(win, false);
     });
     win.interactiveMoveResizeStarted.connect(function () {
-        interactive = true;
-        // Remember where the window started so we can shrink its old tile if it
-        // ends up somewhere else (floated, or on a different tile).
-        if (win.internalId) dragFrom[win.internalId] = win.tile;
+        interactive = true; // a manual move is in progress: suppress auto-tiling
     });
     win.interactiveMoveResizeFinished.connect(function () {
         interactive = false;
-        // If the window left its old tile (dragged to float, or onto another
-        // tile), remove the now-empty old tile and reflow the rest (dynamic).
-        shrinkIfLeftOldTile(win);
+        // Reconcile the screens the window touched so the layout reflows if it
+        // left a tile (dragged to float, or onto a different tile). No-op when
+        // the window is back in its own tile (idempotent) or dynamic tiling is
+        // off.
+        if (useDynamicTilingLayout()) {
+            const desktop = (win.desktops && win.desktops.length > 0)
+                ? win.desktops[0]
+                : workspace.currentDesktop;
+            const srcOutput = lastOutput[win.internalId];
+            const dstOutput = win.output;
+            if (dstOutput) reconcileScreen(dstOutput, desktop);
+            if (srcOutput && srcOutput !== dstOutput) reconcileScreen(srcOutput, desktop);
+        }
         // Non-force: re-check, but never snap a window the user just moved.
         workspace.windowList().forEach(function (other) { applyGap(other, false); });
     });
@@ -904,18 +986,30 @@ workspace.windowAdded.connect(function (win) {
 });
 workspace.windowRemoved.connect(function (win) {
     if (win && win.internalId) delete lastTile[win.internalId];
-    maybeShrinkLayout(win);
+    // A window left: reconcile the affected screen(s) so the layout reflows to
+    // fill the freed slot (dynamic tiling). Reconciling every screen on the
+    // desktop is safe -- only the one that lost a window actually changes.
+    if (useDynamicTilingLayout()) {
+        const desktop = (win && win.desktops && win.desktops.length > 0)
+            ? win.desktops[0]
+            : workspace.currentDesktop;
+        const screens = workspace.screens || [];
+        for (let i = 0; i < screens.length; i++) {
+            reconcileScreen(screens[i], desktop);
+        }
+    }
     maybeDeleteEmptyDesktop(win);
 });
 
-// Dynamic tiling starts from a fresh single-tile layout per screen. Reset the
-// layout when it is (re)enabled, and once on load if it is already enabled.
+// Dynamic tiling reconciles each screen to the canonical layout for its window
+// count. When it is (re)enabled, reconcile every screen on every existing
+// desktop so all of them follow the rules (a fresh desktop is a single tile).
 let dynamicLayoutOn = useDynamicTilingLayout();
-if (dynamicLayoutOn) resetLayouts();
+if (dynamicLayoutOn) reconcileAll();
 options.configChanged.connect(function () {
     regapAll();
     const nowOn = useDynamicTilingLayout();
-    if (nowOn && !dynamicLayoutOn) resetLayouts();
+    if (nowOn && !dynamicLayoutOn) reconcileAll();
     dynamicLayoutOn = nowOn;
 });
 workspace.screensChanged.connect(regapAll);
