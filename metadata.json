@@ -6,7 +6,7 @@
                 "Name": "Matheus Vilano"
             }
         ],
-        "Description": "Gapped quick-tiling (mirroring KWin's native padding), auto-tiling of new windows, and auto-tiling on monitor move.",
+        "Description": "Enhancements to KWin's native tiling features, including auto-tiling.",
         "Icon": "view-grid",
         "Id": "lonytiles",
         "Name": "LonyTiles",
