@@ -679,6 +679,33 @@ function maybeShrinkLayout(win) {
 }
 
 // ---------------------------------------------------------------------------
+// Minimize / unminimize
+// ---------------------------------------------------------------------------
+// KWin keeps a minimized window in its tile (doMinimize() does not unmanage
+// it), so its tile still lists the window and would both block a slot and stop
+// the shrink from seeing an empty leaf. Treat a minimized auto-tile window as
+// gone: free its tile and (dynamic tiling) delete the now-empty tile so the
+// remaining windows reflow to fill the screen. On restore, run it through the
+// usual new-window pipeline so it lands in a free slot (or a grown one).
+function onMinimizedChanged(win) {
+    if (placing || swapping) return;
+    if (!win) return;
+    if (!autoTileAllowed(win)) return; // leave non-auto-tile windows native
+    if (win.minimized) {
+        if (win.tile) {
+            try {
+                win.tile = null; // unmanage from its tile, freeing the leaf
+            } catch (e) {
+                print("LonyTiles: untile on minimize failed: " + e);
+            }
+        }
+        maybeShrinkLayout(win);
+    } else {
+        autoTileWindow(win);
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Combined tile-change handler + wiring
 // ---------------------------------------------------------------------------
 function onTileChanged(win) {
@@ -701,6 +728,7 @@ function watch(win) {
         workspace.windowList().forEach(function (other) { applyGap(other, false); });
     });
     win.outputChanged.connect(function () { onScreenMoved(win); });
+    win.minimizedChanged.connect(function () { onMinimizedChanged(win); });
     applyGap(win, true); // initial gap only -- do not swap a pre-arranged layout
 }
 
