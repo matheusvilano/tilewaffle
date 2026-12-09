@@ -59,13 +59,14 @@ On `win.outputChanged()`: if the window is now **floating** on its new screen an
 
 ## Repository & install
 - Private GitHub repo: `lonytiles`.
-- Layout:
+- Layout (KWin/Script package: `metadata.json` at root, script under `contents/`):
   ```
   lonytiles/
     metadata.json          # KPlugin metadata (KWin/Script)
-    code/main.js           # the script
-    config/main.xml        # KConfig schema (autoTiling, forceQuickRootTilePadding, exceptions)
-    ui/config.ui           # settings dialog
+    contents/
+      code/main.js         # the script
+      config/main.xml      # KConfig schema (autoTiling, forceQuickRootTilePadding, exceptions)
+      ui/config.ui         # settings dialog
     docs/lonytiles-spec.md # this spec
     README.md
     LICENSE
