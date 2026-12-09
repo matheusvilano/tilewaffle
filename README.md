@@ -32,9 +32,9 @@ kpackagetool6 --type KWin/Script --upgrade .
 ## Configure
 **System Settings → KWin Scripts → LonyTiles → Configure:**
 - **Auto-Tiling** — automatically tile new windows (on by default). Also enables the monitor-move tiling; when it is off, the automatic behaviors are inactive (explicit Shift+drag swaps and the move-to-tile shortcuts still work).
-- **Dynamic Layout** — automatically update the tiling layout as needed: keep each virtual desktop's tile layout in the canonical form for its window count, up to 4 tiles on a landscape monitor and 2 on a portrait one (off by default; greyed out when Auto-Tiling is off). It only splits tiles or removes empty ones, so it is safe and never resets a tile size the user set.
+- **Dynamic Layout** — automatically update the tiling layout as needed: keep each virtual desktop's tile layout in the canonical form for its window count, up to 4 tiles on a landscape monitor and 2 on a portrait one (off by default; indented under Auto-Tiling and greyed out when it is off). It only splits tiles or removes empty ones, so it is safe and never resets a tile size the user set.
+- **Virtual Desktops** — automatically create and delete Virtual Desktops: create one when no existing desktop has a free slot, and delete a non-first desktop when its last window is closed (off by default; indented under Auto-Tiling and greyed out when it is off; the first desktop is never deleted).
 - **Force Padding** — force padding. Useful if you use Quick Tile shortcuts (off by default; the native Custom Quick Tile shortcuts already give gapped quick-tiling).
-- **Virtual Desktops** — automatically create and delete Virtual Desktops: create one when no existing desktop has a free slot, and delete a non-first desktop when its last window is closed (off by default; greyed out when Auto-Tiling is off; the first desktop is never deleted).
 - **Exceptions** — a list of apps to exclude from auto-tiling (WM_CLASS or desktop-file id, e.g. `org.kde.kscreen` or `firefox`).
 
 The gap size always mirrors KWin's own tiling **padding** (the value in the `Meta+T` tile editor), so there is no separate gap value to configure — change the tile editor's padding and both quick-tile and custom tiles follow.

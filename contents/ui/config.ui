@@ -25,20 +25,100 @@
     </widget>
    </item>
    <item>
-    <widget class="QCheckBox" name="kcfg_useDynamicTilingLayout">
-     <property name="enabled">
-      <bool>false</bool>
+    <layout class="QHBoxLayout" name="dynamicLayoutRow">
+     <property name="leftMargin">
+      <number>0</number>
      </property>
-     <property name="text">
-      <string>Dynamic Layout</string>
+     <property name="topMargin">
+      <number>0</number>
      </property>
-     <property name="toolTip">
-      <string>Automatically update the tiling layout as needed.</string>
+     <property name="rightMargin">
+      <number>0</number>
      </property>
-     <property name="checked">
-      <bool>false</bool>
+     <property name="bottomMargin">
+      <number>0</number>
      </property>
-    </widget>
+     <item>
+      <spacer name="dynamicLayoutIndent">
+       <property name="orientation">
+        <enum>Qt::Horizontal</enum>
+       </property>
+       <property name="sizeType">
+        <enum>QSizePolicy::Fixed</enum>
+       </property>
+       <property name="sizeHint" stdset="0">
+        <size>
+         <width>22</width>
+         <height>0</height>
+        </size>
+       </property>
+      </spacer>
+     </item>
+     <item>
+      <widget class="QCheckBox" name="kcfg_useDynamicTilingLayout">
+       <property name="enabled">
+        <bool>false</bool>
+       </property>
+       <property name="text">
+        <string>Dynamic Layout</string>
+       </property>
+       <property name="toolTip">
+        <string>Automatically update the tiling layout as needed.</string>
+       </property>
+       <property name="checked">
+        <bool>false</bool>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="virtualDesktopsRow">
+     <property name="leftMargin">
+      <number>0</number>
+     </property>
+     <property name="topMargin">
+      <number>0</number>
+     </property>
+     <property name="rightMargin">
+      <number>0</number>
+     </property>
+     <property name="bottomMargin">
+      <number>0</number>
+     </property>
+     <item>
+      <spacer name="virtualDesktopsIndent">
+       <property name="orientation">
+        <enum>Qt::Horizontal</enum>
+       </property>
+       <property name="sizeType">
+        <enum>QSizePolicy::Fixed</enum>
+       </property>
+       <property name="sizeHint" stdset="0">
+        <size>
+         <width>22</width>
+         <height>0</height>
+        </size>
+       </property>
+      </spacer>
+     </item>
+     <item>
+      <widget class="QCheckBox" name="kcfg_autoCreateVirtualDesktops">
+       <property name="enabled">
+        <bool>false</bool>
+       </property>
+       <property name="text">
+        <string>Virtual Desktops</string>
+       </property>
+       <property name="toolTip">
+        <string>Automatically create and delete Virtual Desktops.</string>
+       </property>
+       <property name="checked">
+        <bool>false</bool>
+       </property>
+      </widget>
+     </item>
+    </layout>
    </item>
    <item>
     <widget class="QCheckBox" name="kcfg_forceQuickRootTilePadding">
@@ -47,22 +127,6 @@
      </property>
      <property name="toolTip">
       <string>Force padding. Useful if you use Quick Tile shortcuts.</string>
-     </property>
-     <property name="checked">
-      <bool>false</bool>
-     </property>
-    </widget>
-   </item>
-   <item>
-    <widget class="QCheckBox" name="kcfg_autoCreateVirtualDesktops">
-     <property name="enabled">
-      <bool>false</bool>
-     </property>
-     <property name="text">
-      <string>Virtual Desktops</string>
-     </property>
-     <property name="toolTip">
-      <string>Automatically create and delete Virtual Desktops.</string>
      </property>
      <property name="checked">
       <bool>false</bool>
