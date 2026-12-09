@@ -576,17 +576,18 @@ function growLayout(root, win) {
         .filter(function (l) { return (l.windows || []).length === 0; })[0] || null;
 }
 
-// Shrink the layout by one tile: remove an EMPTY leaf that has a sibling (so
-// KWin merges the pair and reflows the rest). Never touches a tile holding a
-// window. Returns true if it removed a leaf.
-function shrinkLayout(root) {
-    const free = allLeafTiles(root)
-        .filter(function (l) { return (l.windows || []).length === 0; });
-    const mergeable = free.filter(function (l) {
+// Remove one leaf whose parent still has a sibling, so KWin merges the pair and
+// reflows the remaining windows. `accepts(leaf)` decides which leaves may be
+// removed (e.g. only empty ones when shrinking, any when resetting). Returns
+// true if it removed a leaf.
+function removeMergeableLeaf(root, accepts) {
+    const leaves = allLeafTiles(root);
+    const mergeable = leaves.filter(function (l) {
+        if (!accepts(l)) return false;
         const p = l.parent;
         return p && (p.tiles || []).length >= 2;
     });
-    if (!mergeable.length) return false; // nothing safe to merge away
+    if (!mergeable.length) return false; // nothing to merge away
     // Prefer undoing a vertical (stacked) split first.
     let candidate = mergeable[0];
     for (let i = 0; i < mergeable.length; i++) {
@@ -600,8 +601,46 @@ function shrinkLayout(root) {
         candidate.remove();
         return true;
     } catch (e) {
-        print("LonyTiles: shrink remove failed: " + e);
+        print("LonyTiles: remove tile failed: " + e);
         return false;
+    }
+}
+
+// Shrink the layout by one tile: remove the empty tile left by a closed window
+// (the removed window is excluded from the "empty" test, since at the moment
+// windowRemoved fires KWin may still list it on the leaf).
+function shrinkLayout(root, exceptWin) {
+    return removeMergeableLeaf(root, function (l) {
+        return (l.windows || []).filter(function (w) { return w !== exceptWin; }).length === 0;
+    });
+}
+
+// Collapse a screen's tile layout down to a single full-screen tile by
+// repeatedly merging away leaves (windows included, so we actually reach one
+// tile). Used when dynamic tiling is (re)enabled so the layout starts fresh.
+function resetLayoutToSingleTile(root) {
+    let guard = 0;
+    while (guard++ < 32) {
+        if (allLeafTiles(root).length <= 1) break;
+        if (!removeMergeableLeaf(root, function () { return true; })) break;
+    }
+}
+
+// Reset the tile layout on every screen to a single tile (dynamic tiling is
+// turning on / was just enabled on load).
+function resetLayouts() {
+    if (!useDynamicTilingLayout()) return;
+    const desktop = workspace.currentDesktop;
+    if (!desktop) return;
+    const screens = workspace.screens || [];
+    placing = true;
+    try {
+        for (let i = 0; i < screens.length; i++) {
+            const root = customRootFor(screens[i], desktop);
+            if (root) resetLayoutToSingleTile(root);
+        }
+    } finally {
+        placing = false;
     }
 }
 
@@ -617,18 +656,23 @@ function growAndPlace(win, desktop) {
     return true;
 }
 
-// After a window on this monitor was closed, merge away an empty tile so the
-// layout stays in the canonical form for the new window count.
+// After a window was closed, merge away the empty tile it left behind so the
+// remaining windows reflow to fill the screen. The removed window may no longer
+// have a valid output/desktops, so work on every screen and fall back to the
+// current desktop; only a screen with a free mergeable leaf actually changes.
 function maybeShrinkLayout(win) {
     if (!useDynamicTilingLayout()) return;
-    if (!win || !win.output) return;
-    const desktop = (win.desktops && win.desktops.length > 0) ? win.desktops[0] : null;
+    const desktop = (win && win.desktops && win.desktops.length > 0)
+        ? win.desktops[0]
+        : workspace.currentDesktop;
     if (!desktop) return;
-    const root = customRootFor(win.output, desktop);
-    if (!root) return;
+    const screens = workspace.screens || [];
     placing = true;
     try {
-        shrinkLayout(root);
+        for (let i = 0; i < screens.length; i++) {
+            const root = customRootFor(screens[i], desktop);
+            if (root) shrinkLayout(root, win);
+        }
     } finally {
         placing = false;
     }
@@ -671,6 +715,15 @@ workspace.windowRemoved.connect(function (win) {
     maybeDeleteEmptyDesktop(win);
 });
 
-options.configChanged.connect(function () { regapAll(); });
+// Dynamic tiling starts from a fresh single-tile layout per screen. Reset the
+// layout when it is (re)enabled, and once on load if it is already enabled.
+let dynamicLayoutOn = useDynamicTilingLayout();
+if (dynamicLayoutOn) resetLayouts();
+options.configChanged.connect(function () {
+    regapAll();
+    const nowOn = useDynamicTilingLayout();
+    if (nowOn && !dynamicLayoutOn) resetLayouts();
+    dynamicLayoutOn = nowOn;
+});
 workspace.screensChanged.connect(regapAll);
 workspace.virtualScreenGeometryChanged.connect(regapAll);

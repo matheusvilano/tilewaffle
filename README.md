@@ -32,7 +32,7 @@ kpackagetool6 --type KWin/Script --upgrade .
 ## Configure
 **System Settings → KWin Scripts → LonyTiles → Configure:**
 - **Automatically tile new windows** — enable/disable auto-tiling of new windows and windows moved to another monitor (on by default).
-- **Dynamic tiling layout** — reshape the tile layout as windows are opened and closed, up to 4 tiles on a landscape monitor and 2 on a portrait one (off by default).
+- **Dynamic tiling layout** — reshape the tile layout as windows are opened and closed, up to 4 tiles on a landscape monitor and 2 on a portrait one (off by default). Starts from a single tile when enabled.
 - **Force padding on quick tiles** — enable/disable gapped classic quick-tile zones (off by default; the native Custom Quick Tile shortcuts already give gapped quick-tiling).
 - **Create a virtual desktop when all tiles are full** — when no existing virtual desktop has a free slot, create a new virtual desktop and tile the window there instead of leaving it floating (off by default).
 - **Delete a virtual desktop when its last window is closed** — delete a virtual desktop when its last window is closed (off by default; greyed out unless the previous option is enabled; the first desktop is never deleted).
