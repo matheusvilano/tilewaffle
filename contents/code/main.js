@@ -109,10 +109,18 @@ function isException(win) {
 
 // A window is auto-tile-able if the feature is on, it is a plain top-level
 // window (not a dialog/popup/transient/special surface) and not excepted.
+//
+// `popupWindow` is essential: KWin's *internal* windows (tooltips, decoration
+// pop-ups such as the close-button hover tooltip) report normalWindow === true
+// (InternalWindow::windowType() is always Normal), so they would otherwise be
+// auto-tiled. isPopupWindow() is the one check that catches both those
+// (via the Qt::Popup flag) and the standard popup types (Tooltip, PopupMenu,
+// DropdownMenu, ComboBox).
 function autoTileAllowed(win) {
     return autoTilingEnabled()
         && !!win && !!win.normalWindow
         && !win.transient && !win.specialWindow
+        && win.popupWindow !== true
         && !isException(win);
 }
 

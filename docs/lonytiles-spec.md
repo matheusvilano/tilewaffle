@@ -116,6 +116,7 @@ When `useDynamicTilingLayout` is on, the tile layout is reshaped as windows are 
 - `QuickRootTile` is per (output, desktop) — set/track per desktop.
 - Re-apply padding on KWin reconfigure and on custom-padding change (`paddingChanged`).
 - Skip dialogs, transients, and special window types on auto-tile (`normalWindow` + `transient` + `specialWindow` checks).
+- **Never tile pop-ups:** `win.popupWindow` is checked, so tooltips, popup/dropdown menus, comboboxes, and KWin's internal pop-ups (e.g. the close-button hover tooltip) are left alone. This matters because KWin's internal windows report `normalWindow === true`, so the `normalWindow` filter alone would let them through.
 - Never override a manual move/resize — auto-tile fires only on add / screen-change and only for floating windows; the gap pass is non-force (never repositions) after a manual move.
 - **Swap re-entrancy:** a `swapping` guard prevents the occupant's own `tileChanged` from triggering a further swap.
 - **Swap survives a drag:** while dragging, the window briefly floats; its remembered "previous tile" is preserved (not reset to the floating state), so dropping it on an occupied tile still swaps correctly instead of leaving the occupant at the centre.
