@@ -37,6 +37,8 @@ let placing = false;        // we are mid auto-tile (suppresses feedback loops)
 let swapping = false;       // we are mid swap (suppresses feedback loops)
 const paddingConnected = []; // custom roots whose paddingChanged we already wired
 const lastTile = {};          // window internalId -> tile (or null)
+const lastOutput = {};        // window internalId -> output (for cross-screen ops)
+const dragFrom = {};          // window internalId -> tile at drag start (or null)
 
 // ---------------------------------------------------------------------------
 // Configuration
@@ -198,7 +200,10 @@ function placeInTile(win, tile, output) {
 // Swap behaviour (feature 3)
 // ---------------------------------------------------------------------------
 function trackTile(win) {
-    if (win && win.internalId) lastTile[win.internalId] = win.tile;
+    if (win && win.internalId) {
+        lastTile[win.internalId] = win.tile;
+        lastOutput[win.internalId] = win.output;
+    }
 }
 
 // Centre a (floating) window on its screen's work area.
@@ -393,22 +398,74 @@ function maybeDeleteEmptyDesktop(win) {
     }
 }
 
-// A window just changed screens. If it is floating on the new screen and a
-// tile is free there, tile it; otherwise leave it floating.
+// A window just changed screens (Meta+Shift+Left/Right or a manual drag). Run
+// the normal tiling pipeline for it:
+//   - if the destination screen has a free tile, tile the window there and
+//     shrink the source screen (remove the empty tile it left, reflow the rest);
+//   - if the destination is full, swap the window with the occupant of the
+//     destination's last tile (that occupant goes to the window's original
+//     screen/tile, or floats there if the window had none).
 function onScreenMoved(win) {
     if (placing || swapping) return;
+    if (interactive) return; // a manual drag is placing it on purpose
     if (!autoTileAllowed(win)) return;
-    if (win.tile) return; // already tiled: nothing to do
-    const output = win.output;
+    const dstOutput = win.output;
+    if (!dstOutput) return;
     const desktop = (win.desktops && win.desktops.length > 0)
         ? win.desktops[0]
         : workspace.currentDesktop;
-    const root = customRootFor(output, desktop);
-    if (!root) return;
-    const free = freeLeafTiles(root);
-    if (!free.length) return;
+    const dstRoot = customRootFor(dstOutput, desktop);
+    if (!dstRoot) return;
+
+    // Where the window came from: its screen and the tile it held there.
+    const srcOutput = lastOutput[win.internalId];
+    const srcTile = lastTile[win.internalId] || null;
+
     placing = true;
-    try { placeInTile(win, free[0], output); } finally { placing = false; }
+    try {
+        const dstFree = freeLeafTiles(dstRoot);
+        if (dstFree.length) {
+            // Destination has room: tile the window there, then shrink the
+            // source (its now-empty tile is merged away, the rest reflows).
+            placeInTile(win, dstFree[0], dstOutput);
+            if (useDynamicTilingLayout() && srcOutput && srcOutput.name !== dstOutput.name) {
+                const srcRoot = customRootFor(srcOutput, desktop);
+                if (srcRoot) shrinkLayout(srcRoot, win);
+            }
+        } else {
+            // Destination is full: swap with the occupant of its last tile.
+            const leaves = allLeafTiles(dstRoot);
+            const lastLeaf = leaves[leaves.length - 1] || null;
+            if (lastLeaf) swapAcrossScreens(win, lastLeaf, dstOutput, srcOutput, srcTile);
+        }
+    } finally {
+        placing = false;
+    }
+    lastOutput[win.internalId] = dstOutput;
+}
+
+// Swap a screen-moved window with the occupant of the target tile: the occupant
+// goes to the mover's original screen/tile (or floats there if the mover had
+// none), and the mover takes the target tile.
+function swapAcrossScreens(win, dstLeaf, dstOutput, srcOutput, srcTile) {
+    const occupant = (dstLeaf.windows || []).find(function (w) { return w !== win; });
+    swapping = true;
+    try {
+        if (occupant) {
+            if (srcTile && srcOutput) {
+                placeInTile(occupant, srcTile, srcOutput); // occupant -> source tile
+            } else {
+                // No source tile to give it: float the occupant (on the source
+                // screen if known) and centre it there.
+                if (srcOutput) workspace.sendClientToScreen(occupant, srcOutput);
+                occupant.tile = null;
+                centerWindow(occupant);
+            }
+        }
+        placeInTile(win, dstLeaf, dstOutput); // mover -> destination tile
+    } finally {
+        swapping = false;
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -678,6 +735,34 @@ function maybeShrinkLayout(win) {
     }
 }
 
+// After a manual drag ends, if the window is no longer in the tile it was
+// dragged from (it was floated, or moved onto a different tile), merge away that
+// now-empty tile so the remaining windows reflow. No-op when dynamic tiling is
+// off, the window was not tiled at drag start, or it was dropped back into its
+// own tile.
+function shrinkIfLeftOldTile(win) {
+    if (!useDynamicTilingLayout()) return;
+    if (!win || !win.internalId) return;
+    const oldTile = dragFrom[win.internalId];
+    delete dragFrom[win.internalId];
+    if (!oldTile) return; // was floating at drag start: no tile to free
+    const stillThere = (oldTile.windows || []).some(function (w) { return w === win; });
+    if (stillThere) return; // dropped back into its own tile: nothing to do
+    const output = lastOutput[win.internalId] || win.output;
+    if (!output) return;
+    const desktop = (win.desktops && win.desktops.length > 0)
+        ? win.desktops[0]
+        : workspace.currentDesktop;
+    const root = customRootFor(output, desktop);
+    if (!root) return;
+    placing = true;
+    try {
+        shrinkLayout(root, win);
+    } finally {
+        placing = false;
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Minimize / unminimize
 // ---------------------------------------------------------------------------
@@ -706,6 +791,64 @@ function onMinimizedChanged(win) {
 }
 
 // ---------------------------------------------------------------------------
+// Move the focused window to the tile in a given direction (feature 8)
+// ---------------------------------------------------------------------------
+// The leaf tile whose centre is closest to the window's centre along the given
+// direction. The window's current tile (if it has one) is the reference point;
+// a floating window uses its frame. Returns null when no tile lies in that
+// direction.
+function tileInDirection(win, direction) {
+    const root = customRoot(win);
+    if (!root) return null;
+    let refCx, refCy;
+    if (win.tile && win.tile.absoluteGeometry) {
+        const g = win.tile.absoluteGeometry;
+        refCx = g.x + g.width / 2;
+        refCy = g.y + g.height / 2;
+    } else if (win.frameGeometry) {
+        refCx = win.frameGeometry.x + win.frameGeometry.width / 2;
+        refCy = win.frameGeometry.y + win.frameGeometry.height / 2;
+    } else {
+        return null;
+    }
+    let best = null;
+    let bestDist = Infinity;
+    allLeafTiles(root).forEach(function (leaf) {
+        if (win.tile && leaf === win.tile) return; // skip the window's own tile
+        const g = leaf.absoluteGeometry;
+        if (!g) return;
+        const cx = g.x + g.width / 2;
+        const cy = g.y + g.height / 2;
+        let inDir = false;
+        let dist = 0;
+        if (direction === "Right") { inDir = cx > refCx; dist = cx - refCx; }
+        else if (direction === "Left") { inDir = cx < refCx; dist = refCx - cx; }
+        else if (direction === "Down") { inDir = cy > refCy; dist = cy - refCy; }
+        else if (direction === "Up") { inDir = cy < refCy; dist = refCy - cy; }
+        if (inDir && dist < bestDist) { best = leaf; bestDist = dist; }
+    });
+    return best;
+}
+
+// Move the focused window to the tile in the given direction (if one exists).
+// Works for floating and tiled windows; if the target tile is already occupied
+// the usual swap applies (the occupant goes to the mover's previous tile, or
+// floats at the centre if the mover was floating).
+function moveToTileInDirection(win, direction) {
+    if (!win) return;
+    if (placing || swapping) return;
+    if (!autoTileAllowed(win)) return;
+    const target = tileInDirection(win, direction);
+    if (!target) return; // no tile in that direction
+    placing = true;
+    try {
+        placeInTile(win, target, win.output); // triggers swapIfOccupied if occupied
+    } finally {
+        placing = false;
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Combined tile-change handler + wiring
 // ---------------------------------------------------------------------------
 function onTileChanged(win) {
@@ -721,9 +864,17 @@ function watch(win) {
     win.frameGeometryChanged.connect(function () {
         if (!interactive) applyGap(win, false);
     });
-    win.interactiveMoveResizeStarted.connect(function () { interactive = true; });
+    win.interactiveMoveResizeStarted.connect(function () {
+        interactive = true;
+        // Remember where the window started so we can shrink its old tile if it
+        // ends up somewhere else (floated, or on a different tile).
+        if (win.internalId) dragFrom[win.internalId] = win.tile;
+    });
     win.interactiveMoveResizeFinished.connect(function () {
         interactive = false;
+        // If the window left its old tile (dragged to float, or onto another
+        // tile), remove the now-empty old tile and reflow the rest (dynamic).
+        shrinkIfLeftOldTile(win);
         // Non-force: re-check, but never snap a window the user just moved.
         workspace.windowList().forEach(function (other) { applyGap(other, false); });
     });
@@ -755,3 +906,25 @@ options.configChanged.connect(function () {
 });
 workspace.screensChanged.connect(regapAll);
 workspace.virtualScreenGeometryChanged.connect(regapAll);
+
+// ---------------------------------------------------------------------------
+// Move-to-tile shortcuts (feature 8): Meta+Shift+Alt+Up/Down/Left/Right
+// ---------------------------------------------------------------------------
+[
+    ["Up", "Meta+Shift+Alt+Up"],
+    ["Down", "Meta+Shift+Alt+Down"],
+    ["Left", "Meta+Shift+Alt+Left"],
+    ["Right", "Meta+Shift+Alt+Right"]
+].forEach(function (pair) {
+    const dir = pair[0];
+    try {
+        registerShortcut(
+            "lonytiles_move_to_tile_" + dir.toLowerCase(),
+            "Move window to " + dir.toLowerCase() + " tile",
+            pair[1],
+            function () { moveToTileInDirection(workspace.activeWindow, dir); }
+        );
+    } catch (e) {
+        print("LonyTiles: registerShortcut (" + dir + ") failed: " + e);
+    }
+});

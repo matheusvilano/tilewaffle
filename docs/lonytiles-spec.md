@@ -5,7 +5,8 @@ A thin, **additive** KWin 6 script that tweaks KWin's tiling without replacing i
 ## Goals
 - Make keyboard/edge **quick-tiling** (`Meta+Arrow`, drag-to-edge) honor the same gaps the **tiling manager** (Shift+drag / `Meta+T`) already applies — as an opt-in (the native Custom Quick Tile shortcuts already give gapped quick-tiling).
 - **Auto-tile** new windows into free tiles (across all connected monitors and existing virtual desktops).
-- Make the existing **`Meta+Shift+Left/Right` monitor-move** auto-tile the moved window when a tile is free.
+- Make the existing **`Meta+Shift+Left/Right` monitor-move** run the full tiling pipeline (tile the moved window and shrink the source, or swap if the destination is full).
+- **Move the focused window to a tile in a direction** with `Meta+Shift+Alt+Up/Down/Left/Right` (swapping if the target is occupied).
 - **Swap** a window dropped onto an occupied tile with its occupant (no stacking); a floating mover displaces the occupant to floating at the screen centre.
 - **Auto virtual desktop** only when no existing virtual desktop has a free slot (opt-in), and **delete a virtual desktop when its last window is closed** (opt-in, requires the above).
 - **Dynamic tiling layout** (opt-in, off by default): reshape the tile layout to match the window count, up to 4 tiles on a landscape monitor and 2 on a portrait one.
@@ -42,7 +43,10 @@ On `workspace.windowAdded(win)`: if `autoTiling` is enabled, `win` is a normal (
 4. otherwise, leave it floating.
 
 ### 3. Auto-tile on monitor-move
-On `win.outputChanged()`: if the window is now **floating** on its new screen and auto-tile applies → place it into a free tile on that screen; else leave it floating. This makes the native `Meta+Shift+Left/Right` (and manual screen drags) auto-tile without rebinding anything.
+On `win.outputChanged()` (the native `Meta+Shift+Left/Right`; a manual drag is left alone, see feature 7) and auto-tile applies, run the full tiling pipeline for the moved window:
+- if the **destination** screen has a free tile, tile the window there and **shrink the source screen** (remove the empty tile it left, so the source's remaining windows reflow);
+- if the destination is **full**, **swap** the window with the occupant of the destination's last tile — that occupant goes to the window's original screen/tile (tracked via `lastTile`/`lastOutput`), or floats there if the window had none.
+The source screen is tracked in `lastOutput` (updated whenever a tile is tracked), so a cross-screen move knows where the window came from.
 
 ### 4. Swap on occupied tile
 **Problem:** dropping a window onto an already-occupied tile makes KWin stack them.
@@ -71,6 +75,11 @@ When `useDynamicTilingLayout` is on, the tile layout is reshaped as windows are 
 **Grow** (a new window is tiled and the monitor is under the cap): split one leaf to make a free slot, then place the window there. The split direction and which leaf to split are chosen to reach the next canonical form — 1→2 splits the full tile (horizontal for landscape, vertical for portrait); 2→3 splits the right tile top/bottom; 3→4 splits the left tile top/bottom. **Shrink** (a window is closed **or minimized**, leaving an empty tile): remove the empty leaf that still has a sibling, so KWin merges the pair and reflows the remaining windows to fill the screen. The removed window is excluded from the "empty" test (at the moment `windowRemoved` fires KWin may still list it on the leaf), and the search runs over **every screen** with a fallback to the current desktop, because a window mid-removal may no longer report a valid `output`/`desktops`. **Reset** (dynamic tiling is enabled, or the script loads with it already on): collapse each screen's layout down to a single full-screen tile so the layout starts fresh, then grow/shrink from there as windows are added and closed. Any removal failure leaves the layout as it was. Off by default; when off, none of this runs and the layout is exactly what KWin produces.
 
 **Minimize / unminimize:** KWin keeps a minimized window in its tile (`doMinimize()` does not unmanage it), so it would still occupy a slot and block the shrink. On `minimizedChanged` for an auto-tile window: when it is **minimized**, free its tile (`win.tile = null`, i.e. `unmanage`) and then shrink as above, so the remaining windows reflow; when it is **restored**, run it through the usual new-window pipeline (`autoTileWindow`) so it lands in a free slot (or a grown one). Non-auto-tile windows (auto-tiling off, excepted, dialog/popup) are left to behave natively.
+
+**Drag-to-float:** when a manual drag ends with the window out of the tile it started in (floated, or dropped onto a different tile), that starting tile is remembered at drag start (`dragFrom`) and, if it is now empty, merged away so the remaining windows reflow. Dropping the window back into its own tile does nothing. No-op when dynamic tiling is off.
+
+### 8. Move the focused window to a tile in a direction (shortcuts)
+Four shortcuts — `Meta+Shift+Alt+Up/Down/Left/Right` (registered via `registerShortcut`) — move the **focused** window to the leaf tile that lies in that direction from it (the closest one whose centre is further along that axis), on the same screen. Works for both floating and tiled windows. If the target tile is already occupied, the usual swap applies: the mover takes the tile and the occupant goes to the mover's previous tile, or floats at the centre if the mover was floating. If there is no tile in that direction, nothing happens. Gated by `autoTileAllowed` (auto-tiling on, not a dialog/popup/transient, not an exception).
 
 ## Design / mechanism (KWin 6 scripting API)
 - Globals (KWin 6, no `KWin.` prefix): `workspace`, `options`, `registerShortcut(...)`, `readConfig(key, default)`, `writeConfig(key, value)`.
@@ -124,6 +133,9 @@ When `useDynamicTilingLayout` is on, the tile layout is reshaped as windows are 
 - **Swap survives a drag:** while dragging, the window briefly floats; its remembered "previous tile" is preserved (not reset to the floating state), so dropping it on an occupied tile still swaps correctly instead of leaving the occupant at the centre.
 - **Dynamic layout safety:** the grow splits a leaf; the shrink (on window close) removes only an *empty* leaf, so it never touches a tile holding a live window; any failure leaves the layout unchanged so the window falls back to the usual path. The reset (on enable) does collapse an occupied layout down to one tile. Capped at 4 (landscape) / 2 (portrait); off by default.
 - **Minimize = virtual removal:** a minimized auto-tile window is unmanaged from its tile (KWin otherwise keeps it there) so its leaf becomes free and the shrink can merge it away; on restore the window is re-tiled through the normal new-window path. Gated on `autoTileAllowed`, so excepted / non-auto-tile windows keep native minimize behavior.
+- **Screen-move reuses the pipeline:** `onScreenMoved` distinguishes a deliberate move (re-tiles) from a manual drag (`interactive` guard skips it); the source screen is remembered in `lastOutput` so the shrink and the cross-screen swap know where the window came from. A manual screen drag that ends out of its old tile still shrinks that tile via `dragFrom`.
+- **Cross-screen swap:** when the destination is full, the occupant is sent to the mover's original screen/tile (`placeInTile(occupant, srcTile, srcOutput)`), or floated and centred there if the mover had no tile; the `swapping` guard suppresses the occupant's own `outputChanged`/`tileChanged` re-entrancy.
+- **Move-to-tile (feature 8):** the target is the closest leaf whose centre is further along the requested axis; the mover's own tile is skipped; a floating mover uses its frame as the reference; no tile in that direction → no-op.
 - **Existing desktops preferred:** a free slot on any existing virtual desktop is always used before a new desktop is created — never create a desktop when one already has room.
 - **Virtual desktop fallback:** if `createDesktop` fails or the new desktop can't be located, the window is left floating (never lost).
 - **First desktop never deleted:** even with delete-when-empty on, the first (base) desktop is always kept; KWin also independently refuses to delete the last remaining desktop.
