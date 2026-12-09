@@ -6,76 +6,65 @@
 <ui version="4.0">
  <class>Form</class>
  <widget class="QWidget" name="Form">
-  <layout class="QFormLayout" name="formLayout">
-   <item row="0" column="0">
-    <widget class="QLabel" name="autoTilingLabel">
-     <property name="text">
-      <string>Auto-tile:</string>
-     </property>
-    </widget>
-   </item>
-   <item row="0" column="1">
+  <layout class="QVBoxLayout" name="layout">
+   <item>
     <widget class="QCheckBox" name="kcfg_autoTiling">
      <property name="text">
-      <string>Tile new windows and windows moved to another monitor</string>
+      <string>Automatically tile new windows</string>
      </property>
      <property name="toolTip">
-      <string>When enabled, new windows and windows moved to another monitor are placed into the first free tile. If no tile is free anywhere, they stay floating.</string>
+      <string>Place new windows, and windows moved to another monitor, into a free tile. When a window is dropped onto an occupied tile, it swaps with the occupant. If no tile is free, the window stays floating.</string>
      </property>
      <property name="checked">
       <bool>true</bool>
      </property>
     </widget>
    </item>
-   <item row="1" column="0">
-    <widget class="QLabel" name="quickTileGapsLabel">
-     <property name="text">
-      <string>Quick-tile gaps:</string>
-     </property>
-    </widget>
-   </item>
-   <item row="1" column="1">
+   <item>
     <widget class="QCheckBox" name="kcfg_forceQuickRootTilePadding">
      <property name="text">
-      <string>Gap the classic quick-tile zones (Meta+Arrow / drag-to-edge)</string>
+      <string>Force padding on quick tiles</string>
      </property>
      <property name="toolTip">
-      <string>When enabled, the classic quick-tile zones are gapped by mirroring KWin's native tiling padding (the value set with Meta+T). Off by default: the native Custom Quick Tile shortcuts already give gapped quick-tiling. Enable this only to also gap the classic 8-zone quick tiles.</string>
+      <string>Gap the classic quick-tile zones (Meta+Arrow / drag-to-edge) by mirroring KWin's native tiling padding (the value set with Meta+T). Off by default: the native Custom Quick Tile shortcuts already give gapped quick-tiling. Enable this to also gap the classic 8-zone quick tiles.</string>
      </property>
      <property name="checked">
       <bool>false</bool>
      </property>
     </widget>
    </item>
-   <item row="2" column="0">
+   <item>
+    <widget class="QCheckBox" name="kcfg_autoCreateVirtualDesktops">
+     <property name="text">
+      <string>Create a virtual desktop when all tiles are full</string>
+     </property>
+     <property name="toolTip">
+      <string>When auto-tile finds no free slot on the current desktop, create a new virtual desktop and tile the window there instead of leaving it floating.</string>
+     </property>
+     <property name="checked">
+      <bool>false</bool>
+     </property>
+    </widget>
+   </item>
+   <item>
     <widget class="QLabel" name="exceptionsLabel">
      <property name="text">
-      <string>Exceptions:</string>
+      <string>Exceptions (applications not auto-tiled):</string>
      </property>
     </widget>
    </item>
-   <item row="2" column="1">
-    <widget class="QLineEdit" name="kcfg_exceptions">
-     <property name="toolTip">
-      <string>Comma-separated applications to exclude from auto-tiling (WM_CLASS or desktop-file id, e.g. org.kde.kscreen, firefox).</string>
-     </property>
-     <property name="placeholderText">
-      <string>org.kde.kscreen, firefox</string>
-     </property>
-    </widget>
-   </item>
-   <item row="3" column="0" colspan="2">
-    <widget class="QLabel" name="gapNote">
-     <property name="text">
-      <string>The gap size always mirrors KWin's own tiling padding (set in the &quot;Tiling&quot; editor with Meta+T), so there is no separate value to configure here.</string>
-     </property>
-     <property name="wordWrap">
-      <bool>true</bool>
-     </property>
-    </widget>
+   <item>
+    <widget class="KEditListWidget" name="kcfg_exceptions"/>
    </item>
   </layout>
  </widget>
+ <customwidgets>
+  <customwidget>
+   <class>KEditListWidget</class>
+   <extends>QWidget</extends>
+   <header>keditlistwidget.h</header>
+  </customwidget>
+ </customwidgets>
  <resources/>
  <connections/>
 </ui>

@@ -6,7 +6,9 @@ A thin, **additive** KWin 6 script that tweaks KWin's tiling without replacing i
 - Make keyboard/edge **quick-tiling** (`Meta+Arrow`, drag-to-edge) honor the same gaps the **tiling manager** (Shift+drag / `Meta+T`) already applies — as an opt-in (the native Custom Quick Tile shortcuts already give gapped quick-tiling).
 - **Auto-tile** new windows into free tiles (across all connected monitors).
 - Make the existing **`Meta+Shift+Left/Right` monitor-move** auto-tile the moved window when a tile is free.
-- **Exceptions** (per-app), a global **`autoTiling`** flag, and a **`forceQuickRootTilePadding`** flag for the gaps.
+- **Swap** a window dropped onto an occupied tile with its occupant (no stacking); a floating mover displaces the occupant to floating at the screen centre.
+- **Auto virtual desktop** when no tile is free anywhere (opt-in).
+- **Exceptions** (per-app, a proper add/remove list), a global **`autoTiling`** flag, a **`forceQuickRootTilePadding`** flag for the gaps, and an **`autoCreateVirtualDesktops`** flag.
 
 ## Non-goals (v1)
 - Replacing or reconfiguring the native tiling manager (`Meta+T`), Shift+drag, or drag-to-float.
@@ -35,25 +37,37 @@ On `workspace.windowAdded(win)`: if `autoTiling` is enabled, `win` is a normal (
 ### 3. Auto-tile on monitor-move
 On `win.outputChanged()`: if the window is now **floating** on its new screen and auto-tile applies → place it into a free tile on that screen; else leave it floating. This makes the native `Meta+Shift+Left/Right` (and manual screen drags) auto-tile without rebinding anything.
 
-### 4. Exceptions + switches
-- `autoTiling` (bool, default `true`) — master switch for features 2 & 3.
+### 4. Swap on occupied tile
+**Problem:** dropping a window onto an already-occupied tile makes KWin stack them.
+**Fix:** on `win.tileChanged`, if the new tile already holds other windows, **swap** instead of stack. The mover keeps the tile; each occupant is moved to the mover's *previous* tile (tracked per-window via `lastTile`). If the mover was **floating** (no previous tile), the displaced occupant is un-tiled and centred on its screen's work area. A `swapping` guard prevents re-entrant swap loops.
+**Flag:** part of the auto-tile set — gated by `autoTiling`.
+
+### 5. Auto virtual desktop (opt-in, off by default)
+When auto-tile finds no free tile on any screen, and `autoCreateVirtualDesktops` is on → create a new virtual desktop (via `workspace.createDesktop(count, "")`), move the window onto it, switch to it, and tile it into a free slot on the new desktop (the default layout has one). If creation fails, fall back to floating.
+
+### 6. Exceptions + switches
+- `autoTiling` (bool, default `true`) — master switch for features 2, 3, 4 & 5.
 - `forceQuickRootTilePadding` (bool, default `false`) — switch for feature 1 (gapped classic quick-tile zones).
-- `exceptions` (comma-separated app ids) — apps to skip on auto-tile. Matched against `win.resourceClass` (WM_CLASS) and `win.desktopFileName`.
+- `autoCreateVirtualDesktops` (bool, default `false`) — switch for feature 5 (auto virtual desktop).
+- `exceptions` (StringList) — apps to skip on auto-tile. Matched against `win.resourceClass` (WM_CLASS) and `win.desktopFileName`. Stored as a `StringList` and edited in the dialog via a proper add/remove **`KEditListWidget`** (not a comma-separated field).
 
 ## Design / mechanism (KWin 6 scripting API)
 - Globals (KWin 6, no `KWin.` prefix): `workspace`, `options`, `registerShortcut(...)`, `readConfig(key, default)`, `writeConfig(key, value)`.
 - **Custom root:** `workspace.rootTile(output, desktop)` (Plasma 6.7+; falls back to `workspace.tilingForScreen(output).rootTile` on 6.3–6.6). `rootTile()` returns the *custom* root the tile editor arranges — **not** the quick root.
 - **Gaps:** reach a `QuickRootTile` by walking up `win.tile → parent → …` from a quick-tiled window; confirm it is **not** the custom root; set its `padding` to the custom root's `padding` and inset the window frame by that padding. Re-apply on `croot.paddingChanged`, `options.configChanged`, `screensChanged`, `virtualScreenGeometryChanged`.
 - **Free-tile lookup:** custom root → recurse `tile.tiles` to leaf tiles; a free one has `tile.windows.length === 0`. Place via `win.tile = leafTile` (or `leafTile.manage(win)`).
+- **Swap:** track each window's previous tile in a plain object keyed by `win.internalId`. On `tileChanged` into an occupied tile, move each occupant to the mover's previous tile (`occ.tile = oldTile`); if the mover was floating, set `occ.tile = null` and centre it. Centre = `workspace.clientArea(KWin.MaximizeArea, win)` minus the window's size, written to `win.frameGeometry`. A `swapping` flag is the re-entrancy guard.
+- **Virtual desktop:** `workspace.createDesktop(position, name)` returns `void`; a desktop created at `position == count` is appended, so the new one is the **last** entry of `workspace.desktops`. Move the window with `win.desktops = [newDesktop]`, switch with `workspace.currentDesktop = newDesktop`, then tile it.
 - Identity: `win.internalId` (stable UUID).
 - Screen ordering: `workspace.screens`, active = `workspace.activeScreen`.
 
 ## Settings (script KConfig group `[Script-lonytiles]`)
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `autoTiling` | bool | `true` | Enable auto-tile (features 2 & 3) |
+| `autoTiling` | bool | `true` | Enable auto-tile (features 2, 3, 4 & 5) |
 | `forceQuickRootTilePadding` | bool | `false` | Gap the classic quick-tile zones (feature 1) |
-| `exceptions` | string | `""` | Comma-separated app ids to skip |
+| `autoCreateVirtualDesktops` | bool | `false` | Create a virtual desktop when no tile is free (feature 5) |
+| `exceptions` | StringList | `[]` | App ids to skip (WM_CLASS or desktop-file id) |
 
 *(Quick-tile gap mirrors KWin's native `padding`; no separate value.)*
 
@@ -65,8 +79,8 @@ On `win.outputChanged()`: if the window is now **floating** on its new screen an
     metadata.json          # KPlugin metadata (KWin/Script)
     contents/
       code/main.js         # the script
-      config/main.xml      # KConfig schema (autoTiling, forceQuickRootTilePadding, exceptions)
-      ui/config.ui         # settings dialog
+      config/main.xml      # KConfig schema (autoTiling, forceQuickRootTilePadding, autoCreateVirtualDesktops, exceptions)
+      ui/config.ui         # settings dialog (checkboxes + KEditListWidget for exceptions)
     docs/lonytiles-spec.md # this spec
     README.md
     LICENSE
@@ -81,6 +95,9 @@ On `win.outputChanged()`: if the window is now **floating** on its new screen an
 - Re-apply padding on KWin reconfigure and on custom-padding change (`paddingChanged`).
 - Skip dialogs, transients, and special window types on auto-tile (`normalWindow` + `transient` + `specialWindow` checks).
 - Never override a manual move/resize — auto-tile fires only on add / screen-change and only for floating windows; the gap pass is non-force (never repositions) after a manual move.
+- **Swap re-entrancy:** a `swapping` guard prevents the occupant's own `tileChanged` from triggering a further swap.
+- **Virtual desktop fallback:** if `createDesktop` fails or the new desktop can't be located, the window is left floating (never lost).
+- **Exceptions type-tolerant:** read as a `StringList`, but also tolerates a legacy comma-separated string.
 - HiDPI: use `clientArea` / tile geometry (logical px), not raw screen geometry.
 
 ## Related

@@ -7,19 +7,24 @@
 // the tile editor (Meta+T), Shift+drag and drag-to-float all keep working. It
 // adds:
 //
-//   1. Gaps on the classic quick-tile zones (Meta+Arrow / drag-to-edge),
-//      mirroring the padding that Shift+drag / custom tiles already use.
-//      (KWin hardcodes the quick-tile root padding to 0 -- see KDE 530079.)
-//      Optional: disable with the "forceQuickRootTilePadding" setting.
-//   2. Auto-tiling of new windows into the first free tile (active screen
-//      first, then the rest); floating if none is free.
-//   3. Auto-tiling after a window is moved to another monitor (so the native
-//      Meta+Shift+Left/Right places it into a free tile when one is open).
-//   4. Per-app exceptions and a master "autoTiling" switch.
+//   1. Auto-tile new windows into the first free tile (active screen first),
+//      floating if none is free.
+//   2. Auto-tile a window moved to another monitor (native Meta+Shift+L/R).
+//   3. Swap: dropping a window onto an occupied tile swaps it with the
+//      occupant (the occupant goes to the mover's previous tile, or floats at
+//      the screen centre if the mover was floating) instead of stacking.
+//   4. Auto-create a virtual desktop when all tiles are full (opt-in).
+//   5. Per-app exceptions (a proper add/remove list) and an autoTiling switch.
+//   6. Opt-in gapped classic quick-tile zones (forceQuickRootTilePadding,
+//      off by default), mirroring KWin's native tiling padding. KWin already
+//      ships Custom Quick Tile shortcuts that gap natively, so this is an extra
+//      for the classic 8-zone quick tiles (see KDE 530079).
 
-let interactive = false;   // a manual move/resize is in progress
-let placing = false;       // we are mid auto-tile (suppresses feedback loops)
+let interactive = false;    // a manual move/resize is in progress
+let placing = false;        // we are mid auto-tile (suppresses feedback loops)
+let swapping = false;       // we are mid swap (suppresses feedback loops)
 const paddingConnected = []; // custom roots whose paddingChanged we already wired
+const lastTile = {};          // window internalId -> tile (or null)
 
 // ---------------------------------------------------------------------------
 // Configuration
@@ -30,23 +35,34 @@ function readBool(key, fallback) {
     return v === "true";
 }
 
+// Master switch for the auto-tile behaviours (features 1, 2, 3, 4).
 function autoTilingEnabled() {
     return readBool("autoTiling", true);
 }
 
 // When on, classic quick-tile zones are gapped by mirroring the custom root's
 // padding. When off (default), LonyTiles leaves quick tiles exactly as KWin
-// draws them -- note the native Custom Quick Tile shortcuts already give
-// gapped quick-tiling, so this is an opt-in for the classic 8-zone quick tiles.
+// draws them -- the native Custom Quick Tile shortcuts already give gapped
+// quick-tiling, so this is an opt-in for the classic 8-zone quick tiles.
 function forceQuickRootTilePadding() {
     return readBool("forceQuickRootTilePadding", false);
 }
 
+// When on, and no free tile exists, a new virtual desktop is created and the
+// window tiled there instead of floating.
+function autoCreateVirtualDesktopsEnabled() {
+    return readBool("autoCreateVirtualDesktops", false);
+}
+
+// Exceptions may be stored as a QStringList (list) or a comma-separated string.
 function exceptionList() {
-    return (readConfig("exceptions", "") + "")
-        .toLowerCase()
-        .split(",")
-        .map(function (s) { return s.trim(); })
+    let v = readConfig("exceptions", []);
+    if (v === undefined || v === null) v = [];
+    if (!Array.isArray(v)) {
+        v = ("" + v).split(",");
+    }
+    return v
+        .map(function (s) { return ("" + s).trim().toLowerCase(); })
         .filter(function (s) { return s.length > 0; });
 }
 
@@ -152,7 +168,63 @@ function placeInTile(win, tile, output) {
 }
 
 // ---------------------------------------------------------------------------
-// Auto-tile (features 2 & 3)
+// Swap behaviour (feature 3)
+// ---------------------------------------------------------------------------
+function trackTile(win) {
+    if (win && win.internalId) lastTile[win.internalId] = win.tile;
+}
+
+// Centre a (floating) window on its screen's work area.
+function centerWindow(win) {
+    if (!win || !win.output) return;
+    try {
+        const area = workspace.clientArea(KWin.MaximizeArea, win);
+        const w = win.width;
+        const h = win.height;
+        if (!(w > 0) || !(h > 0)) return;
+        win.frameGeometry = {
+            x: area.x + (area.width - w) / 2,
+            y: area.y + (area.height - h) / 2,
+            width: w,
+            height: h
+        };
+    } catch (e) {
+        print("LonyTiles: center failed: " + e);
+    }
+}
+
+// When a window is placed into an already-occupied tile, KWin stacks them.
+// Swap instead: the mover keeps the tile, and each occupant moves to the
+// mover's previous tile -- or, if the mover was floating, floats at the centre
+// of its screen.
+function swapIfOccupied(win) {
+    if (swapping) { trackTile(win); return; }
+    const newTile = win.tile;
+    const oldTile = lastTile[win.internalId] || null;
+    lastTile[win.internalId] = newTile;
+    if (!newTile) return;              // un-tiled: nothing to swap
+    if (!autoTilingEnabled()) return;  // swap is part of the auto-tile set
+    const occupants = (newTile.windows || []).filter(function (w) { return w !== win; });
+    if (!occupants.length) return;     // tile is free: no swap needed
+    swapping = true;
+    try {
+        for (let i = 0; i < occupants.length; i++) {
+            const occ = occupants[i];
+            if (oldTile) {
+                occ.tile = oldTile;
+            } else {
+                occ.tile = null;
+                centerWindow(occ);
+            }
+            lastTile[occ.internalId] = oldTile;
+        }
+    } finally {
+        swapping = false;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Auto-tile (features 1, 2, 4)
 // ---------------------------------------------------------------------------
 // Place a window into the first free tile (active screen first).
 function autoTileWindow(win) {
@@ -163,6 +235,7 @@ function autoTileWindow(win) {
     const screens = orderedScreens();
     placing = true;
     try {
+        // 1. A free tile on the current desktop (active screen first).
         for (let i = 0; i < screens.length; i++) {
             const output = screens[i];
             const root = customRootFor(output, desktop);
@@ -170,16 +243,51 @@ function autoTileWindow(win) {
             const free = freeLeafTiles(root);
             if (free.length) { placeInTile(win, free[0], output); return; }
         }
+        // 2. No free tile: optionally create a new virtual desktop.
+        if (autoCreateVirtualDesktopsEnabled()) {
+            if (createDesktopAndTile(win, screens)) return;
+        }
+        // 3. Leave it floating.
     } finally {
         placing = false;
     }
-    // No free tile anywhere: leave it floating.
+}
+
+// createDesktop(position, name) returns void; a desktop created at
+// position == count is appended, so it becomes the last entry.
+function createDesktopAndTile(win, screens) {
+    const before = (workspace.desktops || []).length;
+    try {
+        workspace.createDesktop(before, "");
+    } catch (e) {
+        print("LonyTiles: createDesktop failed: " + e);
+        return false;
+    }
+    const descs = workspace.desktops || [];
+    const newDesktop = descs.length > before ? descs[descs.length - 1] : null;
+    if (!newDesktop) return false;
+    // Move the window onto the new desktop and view it.
+    try {
+        win.desktops = [newDesktop];
+        workspace.currentDesktop = newDesktop;
+    } catch (e) {
+        print("LonyTiles: desktop switch failed: " + e);
+    }
+    // Tile it into a free slot on the new desktop (default layout has one).
+    for (let i = 0; i < screens.length; i++) {
+        const output = screens[i];
+        const root = customRootFor(output, newDesktop);
+        if (!root) continue;
+        const free = freeLeafTiles(root);
+        if (free.length) { placeInTile(win, free[0], output); return true; }
+    }
+    return false;
 }
 
 // A window just changed screens. If it is floating on the new screen and a
 // tile is free there, tile it; otherwise leave it floating.
 function onScreenMoved(win) {
-    if (placing) return;
+    if (placing || swapping) return;
     if (!autoTileAllowed(win)) return;
     if (win.tile) return; // already tiled: nothing to do
     const output = win.output;
@@ -195,7 +303,7 @@ function onScreenMoved(win) {
 }
 
 // ---------------------------------------------------------------------------
-// Quick-tile gaps (feature 1): mirror KWin's native tiling padding
+// Quick-tile gaps (feature 6): mirror KWin's native tiling padding
 // ---------------------------------------------------------------------------
 function inset(rect, left, top, right, bottom) {
     return {
@@ -273,12 +381,18 @@ function regapAll() {
 }
 
 // ---------------------------------------------------------------------------
-// Wiring
+// Combined tile-change handler + wiring
 // ---------------------------------------------------------------------------
+function onTileChanged(win) {
+    swapIfOccupied(win); // feature 3
+    applyGap(win, true); // feature 6
+}
+
 function watch(win) {
     if (!win || !win.managed) return;
+    trackTile(win);
     connectPaddingChanged(customRoot(win));
-    win.tileChanged.connect(function () { applyGap(win, true); });
+    win.tileChanged.connect(function () { onTileChanged(win); });
     win.frameGeometryChanged.connect(function () {
         if (!interactive) applyGap(win, false);
     });
@@ -289,13 +403,16 @@ function watch(win) {
         workspace.windowList().forEach(function (other) { applyGap(other, false); });
     });
     win.outputChanged.connect(function () { onScreenMoved(win); });
-    applyGap(win, true);
+    applyGap(win, true); // initial gap only -- do not swap a pre-arranged layout
 }
 
 workspace.windowList().forEach(watch);
 workspace.windowAdded.connect(function (win) {
     watch(win);
     autoTileWindow(win);
+});
+workspace.windowRemoved.connect(function (win) {
+    if (win && win.internalId) delete lastTile[win.internalId];
 });
 
 options.configChanged.connect(function () { regapAll(); });
