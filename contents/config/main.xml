@@ -14,6 +14,11 @@
             <whatstodo>Automatically place new windows, and windows moved to another monitor, into a free tile. If the current desktop is full, other existing virtual desktops are searched for a free slot.</whatstodo>
             <default>true</default>
         </entry>
+        <entry name="useDynamicTilingLayout" type="Bool">
+            <label>Dynamic tiling layout</label>
+            <whatstodo>Reshape the tile layout as windows are opened and closed, up to 4 tiles on a landscape monitor and 2 on a portrait one. Off by default.</whatstodo>
+            <default>false</default>
+        </entry>
         <entry name="forceQuickRootTilePadding" type="Bool">
             <label>Gapped quick-tile</label>
             <whatstodo>Gap the classic quick-tile zones (Meta+Arrow / drag-to-edge) by mirroring KWin's native tiling padding. Off by default -- the native Custom Quick Tile shortcuts already give gapped quick-tiling; enable this only to also gap the classic 8-zone quick tiles.</whatstodo>

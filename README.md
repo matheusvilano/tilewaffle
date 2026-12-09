@@ -7,6 +7,7 @@ KWin's native tiling (the `Meta+T` tile editor, Shift+drag, and drag-to-float) a
 - **Auto-tiling** — new windows are placed into the first free tile (active screen first). If the current desktop has no free slot, the other existing virtual desktops are searched for one; only if no existing desktop has room does the window float (or land on a new desktop, if that's opted in).
 - **Monitor-move auto-tile** — when a window is moved to another monitor (the native `Meta+Shift+Left/Right`, or a manual drag), it's placed into a free tile there if one is open, otherwise left floating.
 - **Swap** — dropping a window onto an already-occupied tile swaps the two windows' placements instead of stacking them. The displaced occupant goes to the mover's previous tile; if the mover was floating, the occupant floats at the centre of the screen.
+- **Dynamic tiling layout (off by default)** — reshape the tile layout as windows are opened and closed, up to 4 tiles on a landscape monitor and 2 on a portrait one, in the canonical forms (landscape: full; side-by-side; one left + two stacked right; 2×2 grid; portrait: full; top/bottom).
 - **Auto virtual desktop** — when no existing virtual desktop has a free slot, optionally create a new virtual desktop and tile the window there instead of leaving it floating (off by default). An existing desktop with room is always preferred over creating a new one.
 - **Delete empty virtual desktop** — when the last window on a virtual desktop is closed, delete that desktop (off by default; only available when the auto virtual desktop option is enabled). The first desktop is never deleted.
 - **Exceptions** — exclude specific applications from auto-tiling, via a proper add/remove list.
@@ -31,6 +32,7 @@ kpackagetool6 --type KWin/Script --upgrade .
 ## Configure
 **System Settings → KWin Scripts → LonyTiles → Configure:**
 - **Automatically tile new windows** — enable/disable auto-tiling of new windows and windows moved to another monitor (on by default).
+- **Dynamic tiling layout** — reshape the tile layout as windows are opened and closed, up to 4 tiles on a landscape monitor and 2 on a portrait one (off by default).
 - **Force padding on quick tiles** — enable/disable gapped classic quick-tile zones (off by default; the native Custom Quick Tile shortcuts already give gapped quick-tiling).
 - **Create a virtual desktop when all tiles are full** — when no existing virtual desktop has a free slot, create a new virtual desktop and tile the window there instead of leaving it floating (off by default).
 - **Delete a virtual desktop when its last window is closed** — delete a virtual desktop when its last window is closed (off by default; greyed out unless the previous option is enabled; the first desktop is never deleted).

@@ -8,7 +8,8 @@ A thin, **additive** KWin 6 script that tweaks KWin's tiling without replacing i
 - Make the existing **`Meta+Shift+Left/Right` monitor-move** auto-tile the moved window when a tile is free.
 - **Swap** a window dropped onto an occupied tile with its occupant (no stacking); a floating mover displaces the occupant to floating at the screen centre.
 - **Auto virtual desktop** only when no existing virtual desktop has a free slot (opt-in), and **delete a virtual desktop when its last window is closed** (opt-in, requires the above).
-- **Exceptions** (per-app, a proper add/remove list), a global **`autoTiling`** flag, a **`forceQuickRootTilePadding`** flag for the gaps, and an **`autoCreateVirtualDesktops`** flag.
+- **Dynamic tiling layout** (opt-in, off by default): reshape the tile layout to match the window count, up to 4 tiles on a landscape monitor and 2 on a portrait one.
+- **Exceptions** (per-app, a proper add/remove list), a global **`autoTiling`** flag, a **`forceQuickRootTilePadding`** flag for the gaps, an **`autoCreateVirtualDesktops`** flag, and a **`useDynamicTilingLayout`** flag.
 
 ## Non-goals (v1)
 - Replacing or reconfiguring the native tiling manager (`Meta+T`), Shift+drag, or drag-to-float.
@@ -62,13 +63,21 @@ Two related, both gated by `autoCreateVirtualDesktops`:
 - `deleteVirtualDesktopIfEmpty` (bool, default `false`) — switch for feature 5b (delete a desktop when its last window closes); only effective when `autoCreateVirtualDesktops` is on, and greyed out in the dialog when it is off.
 - `exceptions` (StringList) — apps to skip on auto-tile. Matched against `win.resourceClass` (WM_CLASS) and `win.desktopFileName`. Stored as a `StringList` and edited in the dialog via a proper add/remove **`KEditListWidget`** (not a comma-separated field).
 
+### 7. Dynamic tiling layout (opt-in, off by default)
+When `useDynamicTilingLayout` is on, the tile layout is reshaped as windows are opened and closed so the number of tiles tracks the number of windows, capped at **4 (landscape) / 2 (portrait)**, in the canonical forms:
+- **landscape:** 1 full; 2 side-by-side; 3 = one left + two stacked right; 4 = a 2×2 grid.
+- **portrait:** 1 full; 2 top/bottom.
+
+**Grow** (a new window is tiled and the monitor is under the cap): split one leaf to make a free slot, then place the window there. The split direction and which leaf to split are chosen to reach the next canonical form — 1→2 splits the full tile (horizontal for landscape, vertical for portrait); 2→3 splits the right tile top/bottom; 3→4 splits the left tile top/bottom. **Shrink** (a window is closed, leaving an empty tile): remove one empty leaf that still has a sibling, so KWin merges the pair and reflows the remaining windows. It **never removes a tile that holds a window**, and any failure simply leaves the layout as it was (the window then falls back to the usual search path). Off by default; when off, none of this runs and the layout is exactly what KWin produces.
+
 ## Design / mechanism (KWin 6 scripting API)
 - Globals (KWin 6, no `KWin.` prefix): `workspace`, `options`, `registerShortcut(...)`, `readConfig(key, default)`, `writeConfig(key, value)`.
 - **Custom root:** `workspace.rootTile(output, desktop)` (Plasma 6.7+; falls back to `workspace.tilingForScreen(output).rootTile` on 6.3–6.6). `rootTile()` returns the *custom* root the tile editor arranges — **not** the quick root.
 - **Gaps:** reach a `QuickRootTile` by walking up `win.tile → parent → …` from a quick-tiled window; confirm it is **not** the custom root; set its `padding` to the custom root's `padding` and inset the window frame by that padding. Re-apply on `croot.paddingChanged`, `options.configChanged`, `screensChanged`, `virtualScreenGeometryChanged`.
 - **Free-tile lookup:** custom root → recurse `tile.tiles` to leaf tiles; a free one has `tile.windows.length === 0`. Place via `win.tile = leafTile` (or `leafTile.manage(win)`).
-- **Swap:** track each window's previous tile in a plain object keyed by `win.internalId`. On `tileChanged` into an occupied tile, move each occupant to the mover's previous tile (`occ.tile = oldTile`); if the mover was floating, set `occ.tile = null` and centre it. Centre = `workspace.clientArea(KWin.MaximizeArea, win)` minus the window's size, written to `win.frameGeometry`. A `swapping` flag is the re-entrancy guard.
+- **Swap:** track each window's previous tile in a plain object keyed by `win.internalId`. On `tileChanged` into an occupied tile, move each occupant to the mover's previous tile (`occ.tile = oldTile`); if the mover had no previous tile (was floating), set `occ.tile = null` and centre it. Centre = `workspace.clientArea(KWin.MaximizeArea, win)` minus the window's size, written to `win.frameGeometry`. A `swapping` flag is the re-entrancy guard. **Important:** the remembered tile is only updated when the window actually has a tile — while a window is dragged it briefly floats (`tile` → `null`), and we must not forget the tile it came from, otherwise on drop there is no "old tile" to swap to and the occupant would be left at the centre.
 - **Virtual desktop:** iterate `workspace.desktops` for the cross-desktop free-slot search (feature 2, step 2). To place on another desktop, move the window with `win.desktops = [d]`, switch the view with `workspace.currentDesktop = d`, then tile it. To create one (last resort, feature 5): `workspace.createDesktop(position, name)` returns `void`; a desktop created at `position == count` is appended, so the new one is the **last** entry of `workspace.desktops`.
+- **Dynamic layout (feature 7):** reshapes KWin's own tile tree using the `CustomTile` scripting API. `tile.split(direction)` (a `Q_INVOKABLE` returning the two new tiles; `direction` is `KWin::Tile::LayoutDirection` — `Floating=0`, `Horizontal=1`, `Vertical=2`) adds a tile; `tile.remove()` removes one and KWin reflows the rest. A leaf's `tile.tiles` (empty list) and `tile.windows` distinguish leaves from layout nodes; `tile.parent` gives the enclosing node. Grow = split a chosen leaf, then place the window in the resulting empty leaf; shrink = remove an empty leaf whose parent still has a sibling. Orientation comes from `workspace.clientArea(KWin.MaximizeArea, win)`.
 - Identity: `win.internalId` (stable UUID).
 - Screen ordering: `workspace.screens`, active = `workspace.activeScreen`.
 
@@ -79,6 +88,7 @@ Two related, both gated by `autoCreateVirtualDesktops`:
 | `forceQuickRootTilePadding` | bool | `false` | Gap the classic quick-tile zones (feature 1) |
 | `autoCreateVirtualDesktops` | bool | `false` | Create a virtual desktop when no existing desktop has a free slot (feature 5a) |
 | `deleteVirtualDesktopIfEmpty` | bool | `false` | Delete a desktop when its last window is closed (feature 5b; requires `autoCreateVirtualDesktops`) |
+| `useDynamicTilingLayout` | bool | `false` | Reshape the layout to match the window count, up to 4 landscape / 2 portrait (feature 7) |
 | `exceptions` | StringList | `[]` | App ids to skip (WM_CLASS or desktop-file id) |
 
 *(Quick-tile gap mirrors KWin's native `padding`; no separate value.)*
@@ -91,7 +101,7 @@ Two related, both gated by `autoCreateVirtualDesktops`:
     metadata.json          # KPlugin metadata (KWin/Script)
     contents/
       code/main.js         # the script
-      config/main.xml      # KConfig schema (autoTiling, forceQuickRootTilePadding, autoCreateVirtualDesktops, deleteVirtualDesktopIfEmpty, exceptions)
+      config/main.xml      # KConfig schema (autoTiling, useDynamicTilingLayout, forceQuickRootTilePadding, autoCreateVirtualDesktops, deleteVirtualDesktopIfEmpty, exceptions)
       ui/config.ui         # settings dialog (checkboxes + KEditListWidget for exceptions)
     docs/lonytiles-spec.md # this spec
     README.md
@@ -108,6 +118,8 @@ Two related, both gated by `autoCreateVirtualDesktops`:
 - Skip dialogs, transients, and special window types on auto-tile (`normalWindow` + `transient` + `specialWindow` checks).
 - Never override a manual move/resize — auto-tile fires only on add / screen-change and only for floating windows; the gap pass is non-force (never repositions) after a manual move.
 - **Swap re-entrancy:** a `swapping` guard prevents the occupant's own `tileChanged` from triggering a further swap.
+- **Swap survives a drag:** while dragging, the window briefly floats; its remembered "previous tile" is preserved (not reset to the floating state), so dropping it on an occupied tile still swaps correctly instead of leaving the occupant at the centre.
+- **Dynamic layout safety:** it only grows (splits a leaf) or shrinks (removes an *empty* leaf); it never removes a tile holding a window, and any failure leaves the layout unchanged so the window falls back to the usual path. Capped at 4 (landscape) / 2 (portrait); off by default.
 - **Existing desktops preferred:** a free slot on any existing virtual desktop is always used before a new desktop is created — never create a desktop when one already has room.
 - **Virtual desktop fallback:** if `createDesktop` fails or the new desktop can't be located, the window is left floating (never lost).
 - **First desktop never deleted:** even with delete-when-empty on, the first (base) desktop is always kept; KWin also independently refuses to delete the last remaining desktop.

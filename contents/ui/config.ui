@@ -21,6 +21,19 @@
     </widget>
    </item>
    <item>
+    <widget class="QCheckBox" name="kcfg_useDynamicTilingLayout">
+     <property name="text">
+      <string>Dynamic tiling layout</string>
+     </property>
+     <property name="toolTip">
+      <string>Up to 4 tiles on landscape, 2 on portrait.</string>
+     </property>
+     <property name="checked">
+      <bool>false</bool>
+     </property>
+    </widget>
+   </item>
+   <item>
     <widget class="QCheckBox" name="kcfg_forceQuickRootTilePadding">
      <property name="text">
       <string>Force padding on quick tiles</string>
