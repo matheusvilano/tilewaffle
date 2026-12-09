@@ -10,23 +10,30 @@
    <item>
     <widget class="QCheckBox" name="kcfg_autoTiling">
      <property name="text">
-      <string>Automatically tile new windows</string>
+      <string>Auto-Tiling</string>
      </property>
      <property name="toolTip">
-      <string>Swaps with the occupant on a used tile. Searches other virtual desktops if this one is full.</string>
+      <string>Automatically tile new windows.</string>
      </property>
+     <!-- Deliberately left unchecked: KConfigDialogManager's updateWidgets()
+          sets it from the saved config, and the resulting toggled() signal
+          enables the dependent checkboxes below on open. If the saved value is
+          false the state does not change, so they stay disabled. -->
      <property name="checked">
-      <bool>true</bool>
+      <bool>false</bool>
      </property>
     </widget>
    </item>
    <item>
     <widget class="QCheckBox" name="kcfg_useDynamicTilingLayout">
+     <property name="enabled">
+      <bool>false</bool>
+     </property>
      <property name="text">
-      <string>Dynamic tiling layout</string>
+      <string>Dynamic Layout</string>
      </property>
      <property name="toolTip">
-      <string>Up to 4 tiles on landscape, 2 on portrait.</string>
+      <string>Automatically update the tiling layout as needed.</string>
      </property>
      <property name="checked">
       <bool>false</bool>
@@ -36,10 +43,10 @@
    <item>
     <widget class="QCheckBox" name="kcfg_forceQuickRootTilePadding">
      <property name="text">
-      <string>Force padding on quick tiles</string>
+      <string>Force Padding</string>
      </property>
      <property name="toolTip">
-      <string>Gaps the classic Meta+Arrow quick tiles using the tile editor's padding.</string>
+      <string>Force padding. Useful if you use Quick Tile shortcuts.</string>
      </property>
      <property name="checked">
       <bool>false</bool>
@@ -48,27 +55,14 @@
    </item>
    <item>
     <widget class="QCheckBox" name="kcfg_autoCreateVirtualDesktops">
-     <property name="text">
-      <string>Create a virtual desktop when all tiles are full</string>
-     </property>
-     <property name="toolTip">
-      <string>Existing desktops are preferred; a new one is only a last resort.</string>
-     </property>
-     <property name="checked">
-      <bool>false</bool>
-     </property>
-    </widget>
-   </item>
-   <item>
-    <widget class="QCheckBox" name="kcfg_deleteVirtualDesktopIfEmpty">
      <property name="enabled">
       <bool>false</bool>
      </property>
      <property name="text">
-      <string>  Delete a virtual desktop when its last window is closed</string>
+      <string>Virtual Desktops</string>
      </property>
      <property name="toolTip">
-      <string>The first desktop is never deleted.</string>
+      <string>Automatically create and delete Virtual Desktops.</string>
      </property>
      <property name="checked">
       <bool>false</bool>
@@ -85,6 +79,25 @@
    <item>
     <widget class="KEditListWidget" name="kcfg_exceptions"/>
    </item>
+   <item>
+    <widget class="QLabel" name="applyHint">
+     <property name="frameShape">
+      <enum>QFrame::StyledPanel</enum>
+     </property>
+     <property name="frameShadow">
+      <enum>QFrame::Sunken</enum>
+     </property>
+     <property name="margin">
+      <number>6</number>
+     </property>
+     <property name="text">
+      <string>&lt;b&gt;Note:&lt;/b&gt; these settings are read when LonyTiles loads. After clicking &lt;b&gt;Apply&lt;/b&gt; or &lt;b&gt;OK&lt;/b&gt;, disable and re-enable LonyTiles (System Settings → KWin Scripts), or restart the session, to apply them.</string>
+     </property>
+     <property name="wordWrap">
+      <bool>true</bool>
+     </property>
+    </widget>
+   </item>
   </layout>
  </widget>
  <customwidgets>
@@ -97,9 +110,15 @@
  <resources/>
  <connections>
   <connection>
-   <sender>kcfg_autoCreateVirtualDesktops</sender>
+   <sender>kcfg_autoTiling</sender>
    <signal>toggled(bool)</signal>
-   <receiver>kcfg_deleteVirtualDesktopIfEmpty</receiver>
+   <receiver>kcfg_useDynamicTilingLayout</receiver>
+   <slot>setEnabled(bool)</slot>
+  </connection>
+  <connection>
+   <sender>kcfg_autoTiling</sender>
+   <signal>toggled(bool)</signal>
+   <receiver>kcfg_autoCreateVirtualDesktops</receiver>
    <slot>setEnabled(bool)</slot>
   </connection>
  </connections>

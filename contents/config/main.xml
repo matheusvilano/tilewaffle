@@ -10,33 +10,32 @@
     <kcfgfile name=""/>
     <group name="">
         <entry name="autoTiling" type="Bool">
-            <label>Auto-tile</label>
-            <whatstodo>Automatically place new windows, and windows moved to another monitor, into a free tile. If the current desktop is full, other existing virtual desktops are searched for a free slot.</whatstodo>
+            <label>Auto-Tiling</label>
+            <tooltip>Automatically tile new windows.</tooltip>
+            <whatsthis>Automatically place new windows, and windows moved to another monitor, into a free tile. If the current desktop is full, other existing virtual desktops are searched for a free slot.</whatsthis>
             <default>true</default>
         </entry>
         <entry name="useDynamicTilingLayout" type="Bool">
-            <label>Dynamic tiling layout</label>
-            <whatstodo>Reshape the tile layout as windows are opened and closed, up to 4 tiles on a landscape monitor and 2 on a portrait one. Off by default.</whatstodo>
+            <label>Dynamic Layout</label>
+            <tooltip>Automatically update the tiling layout as needed.</tooltip>
+            <whatsthis>Reshape the tile layout as windows are opened and closed, up to 4 tiles on a landscape monitor and 2 on a portrait one. Requires Auto-Tiling and is off by default.</whatsthis>
             <default>false</default>
         </entry>
         <entry name="forceQuickRootTilePadding" type="Bool">
-            <label>Gapped quick-tile</label>
-            <whatstodo>Gap the classic quick-tile zones (Meta+Arrow / drag-to-edge) by mirroring KWin's native tiling padding. Off by default -- the native Custom Quick Tile shortcuts already give gapped quick-tiling; enable this only to also gap the classic 8-zone quick tiles.</whatstodo>
+            <label>Force Padding</label>
+            <tooltip>Force padding. Useful if you use Quick Tile shortcuts.</tooltip>
+            <whatsthis>Gap the classic quick-tile zones (Meta+Arrow / drag-to-edge) by mirroring KWin's native tiling padding. Off by default -- the native Custom Quick Tile shortcuts already give gapped quick-tiling; enable this only to also gap the classic 8-zone quick tiles.</whatsthis>
             <default>false</default>
         </entry>
         <entry name="autoCreateVirtualDesktops" type="Bool">
-            <label>Create virtual desktop</label>
-            <whatstodo>When no existing virtual desktop has a free slot, create a new virtual desktop and tile the window there instead of leaving it floating. Existing desktops with room are always preferred.</whatstodo>
-            <default>false</default>
-        </entry>
-        <entry name="deleteVirtualDesktopIfEmpty" type="Bool">
-            <label>Delete empty virtual desktop</label>
-            <whatstodo>When the last window on a virtual desktop is closed, delete that virtual desktop. Only takes effect when "Create a virtual desktop when all tiles are full" is enabled; the first desktop is never deleted.</whatstodo>
+            <label>Virtual Desktops</label>
+            <tooltip>Automatically create and delete Virtual Desktops.</tooltip>
+            <whatsthis>When no existing virtual desktop has a free slot, create a new one and tile the window there instead of leaving it floating, and delete a non-first virtual desktop once its last window is closed. Requires Auto-Tiling; existing desktops with room are always preferred and the first desktop is never deleted.</whatsthis>
             <default>false</default>
         </entry>
         <entry name="exceptions" type="StringList">
             <label>Exceptions</label>
-            <whatstodo>Applications to exclude from auto-tiling (WM_CLASS or desktop-file id), one per entry.</whatstodo>
+            <whatsthis>Applications to exclude from auto-tiling (WM_CLASS or desktop-file id), one per entry.</whatsthis>
             <default/>
         </entry>
     </group>

@@ -14,12 +14,9 @@
 //   3. Swap: dropping a window onto an occupied tile swaps it with the
 //      occupant (the occupant goes to the mover's previous tile, or floats at
 //      the screen centre if the mover was floating) instead of stacking.
-//   4. Virtual-desktop management (opt-in):
-//      a. Auto-create a virtual desktop when no existing desktop has a free
-//         slot (autoCreateVirtualDesktops).
-//      b. Delete a virtual desktop when its last window is closed
-//         (deleteVirtualDesktopIfEmpty, requires (a) to be enabled). The first
-//         desktop is never deleted.
+//   4. Virtual-desktop management (opt-in, autoCreateVirtualDesktops): create
+//      a virtual desktop when no existing desktop has a free slot, and delete a
+//      non-first desktop when its last window is closed. Requires feature 1.
 //   5. Per-app exceptions (a proper add/remove list) and an autoTiling switch.
 //   6. Opt-in gapped classic quick-tile zones (forceQuickRootTilePadding,
 //      off by default), mirroring KWin's native tiling padding. KWin already
@@ -71,16 +68,18 @@ function forceQuickRootTilePadding() {
 }
 
 // When on, and no free tile exists, a new virtual desktop is created and the
-// window tiled there instead of floating.
+// window tiled there instead of floating. Requires auto-tiling: the config UI
+// greys this switch out when Auto-Tiling is off, and a stale saved value must
+// not keep the behavior alive either.
 function autoCreateVirtualDesktopsEnabled() {
-    return readBool("autoCreateVirtualDesktops", false);
+    return autoTilingEnabled()
+        && readBool("autoCreateVirtualDesktops", false);
 }
 
-// When on (and autoCreateVirtualDesktops is on), closing the last window on a
-// non-first virtual desktop deletes that desktop.
+// The same switch also deletes a non-first virtual desktop once its last window
+// is closed (the two behaviors are one option in the config UI).
 function deleteEmptyDesktopsEnabled() {
-    return autoCreateVirtualDesktopsEnabled()
-        && readBool("deleteVirtualDesktopIfEmpty", false);
+    return autoCreateVirtualDesktopsEnabled();
 }
 
 // Exceptions may be stored as a QStringList (list) or a comma-separated string.
@@ -830,7 +829,7 @@ function regapAll() {
 }
 
 // ---------------------------------------------------------------------------
-// Dynamic tiling layout (feature 7, opt-in, off by default)
+// Dynamic tiling layout (feature 7, opt-in, off by default; requires autoTiling)
 //
 // Keeps each screen's tile tree in the canonical form for its window count,
 // capped at 4 (landscape) / 2 (portrait):
@@ -856,7 +855,10 @@ function regapAll() {
 // destroying a window's tile, so every virtual desktop follows the rules.
 // ---------------------------------------------------------------------------
 function useDynamicTilingLayout() {
-    return readBool("useDynamicTilingLayout", false);
+    // Requires auto-tiling: the config UI greys this switch out when Auto-Tiling
+    // is off, and a stale saved value must not keep the layout reshaping either.
+    return autoTilingEnabled()
+        && readBool("useDynamicTilingLayout", false);
 }
 
 // KWin::Tile::LayoutDirection (a Q_ENUM): Floating=0, Horizontal=1, Vertical=2

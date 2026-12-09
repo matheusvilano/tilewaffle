@@ -8,9 +8,9 @@ A thin, **additive** KWin 6 script that tweaks KWin's tiling without replacing i
 - Make the existing **`Meta+Shift+Left/Right` monitor-move** run the full tiling pipeline (tile the moved window and shrink the source, or swap if the destination is full).
 - **Move the focused window to a tile in a direction** with `Meta+Shift+Alt+Up/Down/Left/Right` (swapping if the target is occupied).
 - **Swap** a window dropped onto an occupied tile with its occupant (no stacking); a floating mover displaces the occupant to floating at the screen centre.
-- **Auto virtual desktop** only when no existing virtual desktop has a free slot (opt-in), and **delete a virtual desktop when its last window is closed** (opt-in, requires the above).
-- **Dynamic tiling layout** (opt-in, off by default): reshape the tile layout to match the window count, up to 4 tiles on a landscape monitor and 2 on a portrait one.
-- **Exceptions** (per-app, a proper add/remove list), a global **`autoTiling`** flag, a **`forceQuickRootTilePadding`** flag for the gaps, an **`autoCreateVirtualDesktops`** flag, and a **`useDynamicTilingLayout`** flag.
+- **Virtual Desktops** (opt-in, requires auto-tiling): create one only when no existing virtual desktop has a free slot (opt-in), and **delete a non-first virtual desktop when its last window is closed**.
+- **Dynamic Layout** (opt-in, off by default, requires auto-tiling): reshape the tile layout to match the window count, up to 4 tiles on a landscape monitor and 2 on a portrait one.
+- **Exceptions** (per-app, a proper add/remove list), a global **`autoTiling`** flag, a **`forceQuickRootTilePadding`** flag for the gaps, an **`autoCreateVirtualDesktops`** flag (create + delete), and a **`useDynamicTilingLayout`** flag.
 
 ## Non-goals (v1)
 - Replacing or reconfiguring the native tiling manager (`Meta+T`), Shift+drag, or drag-to-float.
@@ -59,22 +59,26 @@ The source screen is tracked by name in `lastOutputName` (updated whenever a til
 The swap runs **synchronously on drag-drop**, in `interactiveMoveResizeFinished`: KWin calls `setQuickTileMode(QuickTileFlag::Custom, anchor)` inside `finishInteractiveMoveResize()` *before* emitting that signal, and the scripting `tile` getter reads the **requested** tile — so the drop target is already known. The origin tile is the one the drag vacated, resolved on the screen and desktop the drag **started** on (by then the window's output/desktop may already point at the destination). `tileChanged` is only emitted when the Wayland client acks the configure, and by that time the dynamic-layout shrink has often removed the empty origin tile. The same explicit swap is repeated when `win.tileChanged` reports an occupied tile, as a fallback for any drop path that did not go through the drag handlers.
 **Flag:** the drag-drop swap is an explicit user action and works with `autoTiling` on or off; the automatic `tileChanged` fallback is gated by `autoTiling`.
 
-### 5. Virtual-desktop management (opt-in, off by default)
-Two related, both gated by `autoCreateVirtualDesktops`:
+### 5. Virtual-desktop management (opt-in, off by default; requires `autoTiling`)
+One switch, `autoCreateVirtualDesktops`, covers two related behaviors (one checkbox, **Virtual Desktops**, in the dialog):
 
 **5a. Auto-create.** When auto-tile finds no free tile on **any existing virtual desktop** (step 3 of feature 2), and `autoCreateVirtualDesktops` is on → create a new virtual desktop (via `workspace.createDesktop(count, "")`), move the window onto it, switch to it, and tile it into a free slot on the new desktop (the default layout has one). If creation fails, fall back to floating. This is the last resort: an existing desktop with a free slot is always preferred over creating a new one.
 
-**5b. Delete-when-empty.** When `deleteVirtualDesktopIfEmpty` is on (requires 5a's flag), closing the **last** window on a non-first virtual desktop deletes that desktop. On `workspace.windowRemoved(win)`, for each desktop the removed window was on, if no other window remains on it (and it is not the first desktop) → `workspace.removeDesktop(d)`. The first desktop is always kept; KWin itself also refuses to delete the last remaining one. In the settings dialog this option is **greyed out** (disabled) whenever `autoCreateVirtualDesktops` is off — wired via a `.ui` signal/slot connection (`kcfg_autoCreateVirtualDesktops.toggled(bool)` → `kcfg_deleteVirtualDesktopIfEmpty.setEnabled(bool)`) plus an initial `enabled=false` default.
+**5b. Delete-when-empty.** With the same switch on, closing the **last** window on a non-first virtual desktop deletes that desktop. On `workspace.windowRemoved(win)`, for each desktop the removed window was on, if no other window remains on it (and it is not the first desktop) → `workspace.removeDesktop(d)`. The first desktop is always kept; KWin itself also refuses to delete the last remaining one.
 
 ### 6. Exceptions + switches
-- `autoTiling` (bool, default `true`) — master switch for features 2, 3, 4 & 5.
+- `autoTiling` (bool, default `true`) — master switch for features 2, 3, 4, 5 & 7.
 - `forceQuickRootTilePadding` (bool, default `false`) — switch for feature 1 (gapped classic quick-tile zones).
-- `autoCreateVirtualDesktops` (bool, default `false`) — switch for feature 5a (auto-create virtual desktop).
-- `deleteVirtualDesktopIfEmpty` (bool, default `false`) — switch for feature 5b (delete a desktop when its last window closes); only effective when `autoCreateVirtualDesktops` is on, and greyed out in the dialog when it is off.
+- `autoCreateVirtualDesktops` (bool, default `false`) — switch for feature 5 (auto-create and delete virtual desktops). Requires `autoTiling`; the dialog greys it out when Auto-Tiling is off, and `autoCreateVirtualDesktopsEnabled()` also returns false while `autoTiling` is off, so a stale saved `true` cannot act.
+- `useDynamicTilingLayout` (bool, default `false`) — switch for feature 7. Requires `autoTiling`, with the same dialog grey-out and runtime gate.
 - `exceptions` (StringList) — apps to skip on auto-tile. Matched against `win.resourceClass` (WM_CLASS) and `win.desktopFileName`. Stored as a `StringList` and edited in the dialog via a proper add/remove **`KEditListWidget`** (not a comma-separated field).
 
-### 7. Dynamic tiling layout (opt-in, off by default)
-When `useDynamicTilingLayout` is on, the tile layout is reshaped as windows are opened and closed so the number of tiles tracks the number of windows, capped at **4 (landscape) / 2 (portrait)**, in the canonical forms:
+**Settings dialog (labels/tooltips).** Short labels: **Auto-Tiling** ("Automatically tile new windows."), **Dynamic Layout** ("Automatically update the tiling layout as needed."), **Force Padding** ("Force padding. Useful if you use Quick Tile shortcuts."), **Virtual Desktops** ("Automatically create and delete Virtual Desktops."). `Dynamic Layout` and `Virtual Desktops` are disabled while `Auto-Tiling` is off: a `.ui` connection (`kcfg_autoTiling.toggled(bool)` → `setEnabled(bool)`) handles live toggling, and `kcfg_autoTiling` is deliberately left `checked=false` in the `.ui` so that `KConfigDialogManager::updateWidgets()` calls `setChecked(true)` (which emits `toggled`) when the saved value is true, enabling the dependents on open; when the saved value is false no signal fires and they stay disabled.
+
+**Apply/OK hint.** All settings are read when the script loads, so the dialog carries a note: after clicking **Apply** or **OK**, disable and re-enable LonyTiles (System Settings → KWin Scripts) or restart the session to apply the changes.
+
+### 7. Dynamic tiling layout (opt-in, off by default; requires `autoTiling`)
+When `useDynamicTilingLayout` is on (and `autoTiling` is on), the tile layout is reshaped as windows are opened and closed so the number of tiles tracks the number of windows, capped at **4 (landscape) / 2 (portrait)**, in the canonical forms:
 - **landscape:** 1 full; 2 side-by-side; 3 = one full-height tile with two stacked beside it (on either side); 4 = a 2×2 grid.
 - **portrait:** 1 full; 2 top/bottom.
 
@@ -107,11 +111,10 @@ Four shortcuts — `Meta+Shift+Alt+Up/Down/Left/Right` (registered via `register
 ## Settings (script KConfig group `[Script-lonytiles]`)
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `autoTiling` | bool | `true` | Enable auto-tile (features 2, 3, 4 & 5) |
+| `autoTiling` | bool | `true` | Enable auto-tiling and the automatic behaviors (features 2, 3, 5 & 7); explicit swaps still work |
 | `forceQuickRootTilePadding` | bool | `false` | Gap the classic quick-tile zones (feature 1) |
-| `autoCreateVirtualDesktops` | bool | `false` | Create a virtual desktop when no existing desktop has a free slot (feature 5a) |
-| `deleteVirtualDesktopIfEmpty` | bool | `false` | Delete a desktop when its last window is closed (feature 5b; requires `autoCreateVirtualDesktops`) |
-| `useDynamicTilingLayout` | bool | `false` | Reshape the layout to match the window count, up to 4 landscape / 2 portrait (feature 7) |
+| `autoCreateVirtualDesktops` | bool | `false` | Create and delete virtual desktops (feature 5; requires `autoTiling`) |
+| `useDynamicTilingLayout` | bool | `false` | Reshape the layout to match the window count, up to 4 landscape / 2 portrait (feature 7; requires `autoTiling`) |
 | `exceptions` | StringList | `[]` | App ids to skip (WM_CLASS or desktop-file id) |
 
 *(Quick-tile gap mirrors KWin's native `padding`; no separate value.)*
@@ -124,7 +127,7 @@ Four shortcuts — `Meta+Shift+Alt+Up/Down/Left/Right` (registered via `register
     metadata.json          # KPlugin metadata (KWin/Script)
     contents/
       code/main.js         # the script
-      config/main.xml      # KConfig schema (autoTiling, useDynamicTilingLayout, forceQuickRootTilePadding, autoCreateVirtualDesktops, deleteVirtualDesktopIfEmpty, exceptions)
+      config/main.xml      # KConfig schema (autoTiling, useDynamicTilingLayout, forceQuickRootTilePadding, autoCreateVirtualDesktops, exceptions)
       ui/config.ui         # settings dialog (checkboxes + KEditListWidget for exceptions)
     docs/lonytiles-spec.md # this spec
     README.md
