@@ -748,12 +748,11 @@ function reconcileScreen(output, desktop, extraWin) {
             const win = wins[i];
             const leaf = leaves[i];
             if (!win || !leaf) continue;
-            try {
-                win.tile = leaf; // manage into the leaf (evacuates any other tile)
-            } catch (e) {
-                print("LonyTiles: reconcile place failed: " + e);
-            }
+            win.tile = leaf; // manage into the leaf (evacuates any other tile)
         }
+    } catch (e) {
+        // Leave the layout as-is; the next reconcile (idempotent) self-heals it.
+        print("LonyTiles: reconcile failed: " + e);
     } finally {
         placing = wasPlacing;
     }
