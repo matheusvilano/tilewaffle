@@ -39,6 +39,7 @@ let swapping = false;       // we are mid swap (suppresses feedback loops)
 let reconciling = false;    // we are reshaping the tile tree (no swaps/feedback)
 let dragSrcOutputName = null; // output the current drag started on (name)
 let dragStartedTiled = false; // the dragged window was tiled when the drag began
+let dragFloated = false;      // the drag un-tiled the window (a move, not a resize)
 const paddingConnected = []; // custom roots whose paddingChanged we already wired
 // IMPORTANT: never keep Tile objects across operations. KWin deletes a removed
 // tile with deleteLater(), so a stored handle becomes a dangling C++ pointer and
@@ -127,7 +128,16 @@ function isException(win) {
 // DropdownMenu, ComboBox).
 function autoTileAllowed(win) {
     return autoTilingEnabled()
-        && !!win && !!win.normalWindow
+        && swapAllowed(win);
+}
+
+// A window the tiling behaviour may act on: a plain top-level window, not an
+// exception. Whether auto-tiling is enabled does NOT enter here, because an
+// explicit user action (drag-drop onto a tile, move-to-tile shortcut) should
+// work even when automatic placement is off -- the same way KWin's own tile
+// editor does.
+function swapAllowed(win) {
+    return !!win && !!win.normalWindow
         && !win.transient && !win.specialWindow
         && win.popupWindow !== true
         && !isException(win);
@@ -201,6 +211,12 @@ function placeInTile(win, tile, output) {
     } catch (e) {
         print("LonyTiles: placement failed: " + e);
     }
+}
+
+// A leaf holds windows; a layout node holds children. A window may be parked on
+// a layout node by KWin, but an occupant must only ever be written into a leaf.
+function isLeafTile(tile) {
+    return !!tile && (!tile.tiles || tile.tiles.length === 0);
 }
 
 // ---------------------------------------------------------------------------
@@ -290,6 +306,42 @@ function rememberedTile(win) {
     return root ? findLeafByRect(root, rec) : null;
 }
 
+// Whether a window sits on the virtual desktop with this (stringified) id.
+// An unknown id means "do not check" (single-desktop setups, old records).
+function sameDesktopAs(win, desktopId) {
+    if (desktopId === undefined || desktopId === null) return true;
+    const d = winDesktop(win);
+    return !d || String(d.id) === String(desktopId);
+}
+
+// A virtual desktop by its (stringified) id.
+function desktopById(id) {
+    if (id === undefined || id === null) return null;
+    const desktops = workspace.desktops || [];
+    for (let i = 0; i < desktops.length; i++) {
+        if (String(desktops[i].id) === String(id)) return desktops[i];
+    }
+    return null;
+}
+
+// The tile a dragged window vacated, looked up on the screen and desktop the
+// drag STARTED on. A drag handler cannot use rememberedTile(): by the time the
+// window is dropped its output (and possibly its desktop) already point at the
+// destination, while the remembered rect belongs to the origin screen.
+function vacatedTileAt(win, srcOutputName) {
+    if (!win || !win.internalId) return null;
+    const rec = lastRect[win.internalId];
+    if (!rec) return null;
+    const out = outputByName(srcOutputName) || outputByName(lastOutputName[win.internalId]);
+    if (!out) return null;
+    const desktop = desktopById(lastDesktopId[win.internalId]) || winDesktop(win);
+    const root = customRootFor(out, desktop);
+    if (!root) return null;
+    const leaf = findLeafByRect(root, rec);
+    if (!leaf) return null;
+    return ((leaf.windows || []).length === 0) ? leaf : null;
+}
+
 function clearTracking() {
     let k;
     for (k in lastRect) delete lastRect[k];
@@ -324,19 +376,25 @@ function swapIfOccupied(win) {
     if (swapping || reconciling) return;
     const newTile = win.tile;
     if (!newTile) return;              // un-tiled: nothing to swap (yet)
-    if (!autoTilingEnabled()) return;  // swap is part of the auto-tile set
+    if (!autoTilingEnabled() || !swapAllowed(win)) return;
     const occupants = (newTile.windows || []).filter(function (w) { return w !== win; });
     if (!occupants.length) return;     // tile is free: no swap needed
 
     // Find the mover's previous tile again by geometry (never by held object).
-    const oldTile = rememberedTile(win);
+    // Landing back on that same tile is not a move at all: leave it alone (and
+    // never evacuate whatever else it already held). Only a tile that is now
+    // EMPTY can be the hole the mover left; a match that still holds windows is
+    // a stale rect and must not be used either.
+    const prevTile = rememberedTile(win);
+    if (prevTile && prevTile === newTile) return;
+    const oldTile = (prevTile && (prevTile.windows || []).length === 0) ? prevTile : null;
     const prevOut = outputByName(lastOutputName[win.internalId]) || win.output;
 
     swapping = true;
     try {
         for (let i = 0; i < occupants.length; i++) {
             const occ = occupants[i];
-            if (oldTile && oldTile !== newTile) {
+            if (oldTile && isLeafTile(oldTile)) {
                 placeInTile(occ, oldTile, prevOut || win.output);
             } else {
                 // The mover was floating (or its old tile is gone): float the
@@ -347,6 +405,7 @@ function swapIfOccupied(win) {
                     } catch (e) {}
                 }
                 occ.tile = null;
+                if (occ.internalId) delete lastRect[occ.internalId];
                 centerWindow(occ);
             }
             // The occupant moved without a user-visible tile change; refresh its
@@ -356,6 +415,75 @@ function swapIfOccupied(win) {
     } finally {
         swapping = false;
     }
+}
+
+// A Shift+drag released over a tile is the mouse equivalent of the move-to-tile
+// shortcut, and must behave identically. KWin has ALREADY assigned the drop
+// target by the time interactiveMoveResizeFinished fires: the scripting `tile`
+// property reads the REQUESTED tile, which setQuickTileMode() sets synchronously
+// inside finishInteractiveMoveResize(). The tileChanged signal, however, only
+// fires later, when the Wayland client acknowledges the configure -- and this
+// same handler may shrink the screen before that, deleting the now-empty origin
+// tile the swap needs. So do the swap here, synchronously, exactly like the
+// shortcut: occupants go to the tile the mover actually vacated (or float if it
+// was not tiled when the drag began), then the drop target (which now holds only
+// the mover) is final.
+//
+// `hadTile` is whether the window was tiled when the drag started, and
+// `srcOutputName` is the screen it started on. A window that was already
+// floating has no origin tile to hand to an occupant, even if it was tiled at
+// some point in the past (lastRect may be stale).
+function swapOnDrop(win, hadTile, srcOutputName) {
+    if (!win || !swapAllowed(win)) return false;
+    const newTile = win.tile;
+    if (!newTile || !isLeafTile(newTile)) return false;
+    // Dropped back on the tile it started on: not a move, leave it (and any
+    // window it already shared the tile with) alone.
+    const originRect = hadTile ? lastRect[win.internalId] : null;
+    const dropGeom = newTile.absoluteGeometry;
+    if (originRect && dropGeom && typeof dropGeom.x === "number"
+        && rectsClose(dropGeom, originRect)) {
+        return false;
+    }
+    const occupants = (newTile.windows || []).filter(function (w) { return w !== win; });
+    if (!occupants.length) { trackTile(win); return false; }
+
+    const srcTile = hadTile ? vacatedTileAt(win, srcOutputName) : null;
+    if (srcTile === newTile) return false; // dropped back on its own tile
+    const srcLeaf = isLeafTile(srcTile) ? srcTile : null;
+    const prevOut = outputByName(srcOutputName)
+        || outputByName(lastOutputName[win.internalId]) || win.output;
+
+    // The origin tile lives on the desktop the drag started on. If the drag
+    // also changed the window's desktop (per-output desktops), an occupant on
+    // the destination desktop cannot be managed into it -- KWin would reject
+    // the write and the two windows would stay stacked. Float it instead.
+    const srcDesktopId = lastDesktopId[win.internalId];
+
+    const wasSwapping = swapping;
+    swapping = true; // a tileChanged for any of these writes must not recurse
+    try {
+        for (let i = 0; i < occupants.length; i++) {
+            const occ = occupants[i];
+            if (srcLeaf && sameDesktopAs(occ, srcDesktopId)) {
+                placeInTile(occ, srcLeaf, prevOut || win.output);
+            } else {
+                // The mover came from nowhere tiled (floating): the occupant
+                // floats at the centre of the screen the drag started on.
+                if (prevOut && occ.output && occ.output.name !== prevOut.name) {
+                    try { workspace.sendClientToScreen(occ, prevOut); } catch (e) {}
+                }
+                occ.tile = null;
+                if (occ.internalId) delete lastRect[occ.internalId];
+                centerWindow(occ);
+            }
+            trackTile(occ);
+        }
+    } finally {
+        swapping = wasSwapping;
+    }
+    trackTile(win);
+    return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -1200,16 +1328,14 @@ function tileInDirection(win, direction) {
 function moveToTileInDirection(win, direction) {
     if (!win) return;
     if (placing || swapping) return;
-    if (!autoTileAllowed(win)) return;
+    if (!swapAllowed(win)) return;
     const target = tileInDirection(win, direction);
     if (!target) return; // no tile in that direction
     const srcTile = win.tile;
     const srcOutput = win.output;
     // A window can sit on a LAYOUT node (KWin keeps it there when that tile was
     // split); never write an occupant into a layout node, only into a leaf.
-    const srcLeaf = (srcTile && (!srcTile.tiles || srcTile.tiles.length === 0))
-        ? srcTile
-        : null;
+    const srcLeaf = isLeafTile(srcTile) ? srcTile : null;
     const occupants = (target.windows || []).filter(function (w) { return w !== win; });
     const wasPlacing = placing;
     const wasSwapping = swapping;
@@ -1223,6 +1349,7 @@ function moveToTileInDirection(win, direction) {
                 placeInTile(occ, srcLeaf, srcOutput);
             } else {
                 occ.tile = null;
+                if (occ.internalId) delete lastRect[occ.internalId];
                 centerWindow(occ);
             }
             trackTile(occ);
@@ -1238,6 +1365,10 @@ function moveToTileInDirection(win, direction) {
 // Combined tile-change handler + wiring
 // ---------------------------------------------------------------------------
 function onTileChanged(win) {
+    // KWin un-tiles a window when it is dragged, so a tileChanged that finds no
+    // tile while a drag is in progress tells us the drag is a MOVE (not a
+    // tile-edge resize). Record it for the drag-finish handler.
+    if (interactive && !win.tile) dragFloated = true;
     if (!reconciling) swapIfOccupied(win); // feature 3
     trackTile(win);                        // remember the new tile (geometry)
     applyGap(win, true);                   // feature 6
@@ -1249,28 +1380,61 @@ function watch(win) {
     connectPaddingChanged(customRoot(win));
     win.tileChanged.connect(function () { onTileChanged(win); });
     win.frameGeometryChanged.connect(function () {
-        if (!interactive) applyGap(win, false);
+        // Every drag step re-emits this with the live frame. A MOVE un-tiles the
+        // window (KWin keeps it floating while it follows the cursor), a
+        // tile-edge RESIZE does not -- so this is the reliable way to tell the
+        // two apart, even when the un-tile commit is acknowledged late.
+        if (interactive) {
+            if (!win.tile) dragFloated = true;
+            return;
+        }
+        applyGap(win, false);
     });
     win.interactiveMoveResizeStarted.connect(function () {
         interactive = true; // a manual move is in progress: suppress auto-tiling
         dragSrcOutputName = win.output ? win.output.name : null;
         dragStartedTiled = !!win.tile;
+        dragFloated = !win.tile; // a floating window is moved freely from the start
     });
     win.interactiveMoveResizeFinished.connect(function () {
         interactive = false;
-        // Only act when the drag actually let go of a tile: dragged out to
-        // float, or dragged to another screen. A tile-edge RESIZE also goes
-        // through this signal but keeps the window tiled, and must be left
-        // alone or it would snap back.
-        if (useDynamicTilingLayout()) {
-            const desktop = winDesktop(win);
-            const srcOutput = outputByName(dragSrcOutputName);
-            const dstOutput = win.output;
-            const movedScreen = !!(srcOutput && dstOutput && srcOutput.name !== dstOutput.name);
+        const srcOutput = outputByName(dragSrcOutputName);
+        const dstOutput = win.output;
+        const desktop = winDesktop(win);
+        // The origin desktop can differ from the current one when per-output
+        // desktops are in use. Remember it before the swap re-tracks the window.
+        const srcDesktop = desktopById(lastDesktopId[win.internalId]) || desktop;
+        const movedScreen = !!(srcOutput && dstOutput && srcOutput.name !== dstOutput.name);
+
+        // Is this finish a MOVE (which may have landed on another tile, or in
+        // empty space) or a tile-edge RESIZE (which keeps its tile)? A move is
+        // known by the start state, a drag that ended floating, or a tile the
+        // window left empty behind it. This must be sampled BEFORE the swap,
+        // which fills that tile again.
+        const vacated = dragStartedTiled ? vacatedTileAt(win, dragSrcOutputName) : null;
+        const wasMove = dragFloated || !win.tile || !!vacated;
+
+        // Mouse drop onto a tile == the move-to-tile shortcut. Do the swap NOW,
+        // synchronously: win.tile already holds the drop target, while KWin's
+        // tileChanged only arrives later (when the Wayland client acks the
+        // configure) -- and the shrink below may delete the origin tile before
+        // that, leaving the later swap with no destination for the occupant.
+        // Always run it: on a resize the drop target is the window's own tile
+        // and holds no other window, so it is a no-op and the window keeps its
+        // tile (no snap-back).
+        try {
+            swapOnDrop(win, dragStartedTiled, dragSrcOutputName);
+        } catch (e) {
+            print("LonyTiles: drop swap failed: " + e);
+        }
+
+        if (wasMove && useDynamicTilingLayout()) {
             if (movedScreen) {
-                shrinkScreen(srcOutput, desktop); // drop the tile it left
-            } else if (dragStartedTiled && !win.tile) {
-                shrinkScreen(srcOutput || dstOutput, desktop); // dragged to float
+                shrinkScreen(srcOutput, srcDesktop); // drop the tile it left
+            } else if (!win.tile) {
+                shrinkScreen(srcOutput || dstOutput, srcDesktop); // dragged to float
+            } else {
+                shrinkScreen(dstOutput, desktop); // a drop may leave an empty tile
             }
         }
         // Non-force: re-check, but never snap a window the user just moved.
