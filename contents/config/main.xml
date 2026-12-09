@@ -11,7 +11,7 @@
     <group name="">
         <entry name="autoTiling" type="Bool">
             <label>Auto-tile</label>
-            <whatstodo>Automatically place new windows, and windows moved to another monitor, into a free tile.</whatstodo>
+            <whatstodo>Automatically place new windows, and windows moved to another monitor, into a free tile. If the current desktop is full, other existing virtual desktops are searched for a free slot.</whatstodo>
             <default>true</default>
         </entry>
         <entry name="forceQuickRootTilePadding" type="Bool">
@@ -21,7 +21,7 @@
         </entry>
         <entry name="autoCreateVirtualDesktops" type="Bool">
             <label>Create virtual desktop</label>
-            <whatstodo>When auto-tile finds no free slot on the current desktop, create a new virtual desktop and tile the window there instead of leaving it floating.</whatstodo>
+            <whatstodo>When no existing virtual desktop has a free slot, create a new virtual desktop and tile the window there instead of leaving it floating. Existing desktops with room are always preferred.</whatstodo>
             <default>false</default>
         </entry>
         <entry name="exceptions" type="StringList">

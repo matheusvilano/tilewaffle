@@ -4,10 +4,10 @@ A small, additive KWin 6 (Plasma 6) script that tweaks tiling **without replacin
 
 KWin's native tiling (the `Meta+T` tile editor, Shift+drag, and drag-to-float) all keep working. LonyTiles just adds a few behaviors on top:
 
-- **Auto-tiling** — new windows are placed into the first free tile (active screen first, then the rest). If no tile is free anywhere, they stay floating.
+- **Auto-tiling** — new windows are placed into the first free tile (active screen first). If the current desktop has no free slot, the other existing virtual desktops are searched for one; only if no existing desktop has room does the window float (or land on a new desktop, if that's opted in).
 - **Monitor-move auto-tile** — when a window is moved to another monitor (the native `Meta+Shift+Left/Right`, or a manual drag), it's placed into a free tile there if one is open, otherwise left floating.
 - **Swap** — dropping a window onto an already-occupied tile swaps the two windows' placements instead of stacking them. The displaced occupant goes to the mover's previous tile; if the mover was floating, the occupant floats at the centre of the screen.
-- **Auto virtual desktop** — when no tile is free anywhere, optionally create a new virtual desktop and tile the window there instead of leaving it floating (off by default).
+- **Auto virtual desktop** — when no existing virtual desktop has a free slot, optionally create a new virtual desktop and tile the window there instead of leaving it floating (off by default). An existing desktop with room is always preferred over creating a new one.
 - **Exceptions** — exclude specific applications from auto-tiling, via a proper add/remove list.
 - **`autoTiling` switch** — one flag turns the auto-tiling features on or off.
 - **`forceQuickRootTilePadding` switch (off by default)** — opt-in: also gap the classic quick-tile zones (`Meta+Arrow` / drag-to-edge) by mirroring the padding that Shift+drag tiles already use. KWin already ships *Custom Quick Tile* shortcuts that give gapped quick-tiling natively, so this only matters if you want the classic 8-zone quick tiles gapped too. (KWin hardcodes quick-tile padding to 0 — see KDE bug 530079.)
@@ -31,7 +31,7 @@ kpackagetool6 --type KWin/Script --upgrade .
 **System Settings → KWin Scripts → LonyTiles → Configure:**
 - **Automatically tile new windows** — enable/disable auto-tiling of new windows and windows moved to another monitor (on by default).
 - **Force padding on quick tiles** — enable/disable gapped classic quick-tile zones (off by default; the native Custom Quick Tile shortcuts already give gapped quick-tiling).
-- **Create a virtual desktop when all tiles are full** — when no free tile exists, create a new virtual desktop and tile the window there instead of leaving it floating (off by default).
+- **Create a virtual desktop when all tiles are full** — when no existing virtual desktop has a free slot, create a new virtual desktop and tile the window there instead of leaving it floating (off by default).
 - **Exceptions** — a list of apps to exclude from auto-tiling (WM_CLASS or desktop-file id, e.g. `org.kde.kscreen` or `firefox`).
 
 The gap size always mirrors KWin's own tiling **padding** (the value in the `Meta+T` tile editor), so there is no separate gap value to configure — change the tile editor's padding and both quick-tile and custom tiles follow.

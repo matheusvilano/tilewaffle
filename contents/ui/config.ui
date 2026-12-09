@@ -13,7 +13,7 @@
       <string>Automatically tile new windows</string>
      </property>
      <property name="toolTip">
-      <string>Place new windows, and windows moved to another monitor, into a free tile. When a window is dropped onto an occupied tile, it swaps with the occupant. If no tile is free, the window stays floating.</string>
+      <string>Place new windows, and windows moved to another monitor, into a free tile. When a window is dropped onto an occupied tile, it swaps with the occupant. If the current desktop is full, other virtual desktops are searched for a free slot. If no slot is free anywhere, the window stays floating.</string>
      </property>
      <property name="checked">
       <bool>true</bool>
@@ -39,7 +39,7 @@
       <string>Create a virtual desktop when all tiles are full</string>
      </property>
      <property name="toolTip">
-      <string>When auto-tile finds no free slot on the current desktop, create a new virtual desktop and tile the window there instead of leaving it floating.</string>
+      <string>When no existing virtual desktop has a free slot, create a new virtual desktop and tile the window there instead of leaving it floating. An existing desktop with room is always preferred over creating a new one.</string>
      </property>
      <property name="checked">
       <bool>false</bool>

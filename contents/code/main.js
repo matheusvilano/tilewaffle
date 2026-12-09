@@ -7,13 +7,15 @@
 // the tile editor (Meta+T), Shift+drag and drag-to-float all keep working. It
 // adds:
 //
-//   1. Auto-tile new windows into the first free tile (active screen first),
-//      floating if none is free.
+//   1. Auto-tile new windows into the first free tile (active screen first).
+//      If the current desktop has no free slot, the other EXISTING virtual
+//      desktops are searched before the window is left floating.
 //   2. Auto-tile a window moved to another monitor (native Meta+Shift+L/R).
 //   3. Swap: dropping a window onto an occupied tile swaps it with the
 //      occupant (the occupant goes to the mover's previous tile, or floats at
 //      the screen centre if the mover was floating) instead of stacking.
-//   4. Auto-create a virtual desktop when all tiles are full (opt-in).
+//   4. Auto-create a virtual desktop when no existing desktop has a free slot
+//      (opt-in).
 //   5. Per-app exceptions (a proper add/remove list) and an autoTiling switch.
 //   6. Opt-in gapped classic quick-tile zones (forceQuickRootTilePadding,
 //      off by default), mirroring KWin's native tiling padding. KWin already
@@ -224,30 +226,72 @@ function swapIfOccupied(win) {
 }
 
 // ---------------------------------------------------------------------------
-// Auto-tile (features 1, 2, 4)
+// Auto-tile (features 1, 2, 4, 5)
 // ---------------------------------------------------------------------------
-// Place a window into the first free tile (active screen first).
+// The first free leaf tile on a given desktop (active screen first).
+// Returns {tile, output} or null.
+function findFreeTile(desktop) {
+    if (!desktop) return null;
+    const screens = orderedScreens();
+    for (let i = 0; i < screens.length; i++) {
+        const output = screens[i];
+        const root = customRootFor(output, desktop);
+        if (!root) continue;
+        const free = freeLeafTiles(root);
+        if (free.length) return { tile: free[0], output: output };
+    }
+    return null;
+}
+
+// Move a window onto a virtual desktop, follow it with the view, and tile it
+// into the given slot. Returns true on success.
+function moveToDesktopAndTile(win, desktop, slot) {
+    try {
+        win.desktops = [desktop];
+    } catch (e) {
+        print("LonyTiles: desktop move failed: " + e);
+        return false;
+    }
+    try {
+        workspace.currentDesktop = desktop;
+    } catch (e) {
+        print("LonyTiles: desktop switch failed: " + e);
+    }
+    placeInTile(win, slot.tile, slot.output);
+    return true;
+}
+
+// Place a window into the first free tile, searching in this order:
+//   1. the window's own desktop (active screen first);
+//   2. any other EXISTING virtual desktop with a free slot (desktop order) --
+//      the window is moved there and the view follows it;
+//   3. a newly created virtual desktop (opt-in);
+//   4. floating.
 function autoTileWindow(win) {
     if (!autoTileAllowed(win)) return;
-    const desktop = (win.desktops && win.desktops.length > 0)
+    const startDesktop = (win.desktops && win.desktops.length > 0)
         ? win.desktops[0]
         : workspace.currentDesktop;
-    const screens = orderedScreens();
     placing = true;
     try {
-        // 1. A free tile on the current desktop (active screen first).
-        for (let i = 0; i < screens.length; i++) {
-            const output = screens[i];
-            const root = customRootFor(output, desktop);
-            if (!root) continue;
-            const free = freeLeafTiles(root);
-            if (free.length) { placeInTile(win, free[0], output); return; }
+        // 1. A free tile on the window's own desktop.
+        const own = findFreeTile(startDesktop);
+        if (own) { placeInTile(win, own.tile, own.output); return; }
+
+        // 2. A free tile on another existing virtual desktop.
+        const desktops = workspace.desktops || [];
+        for (let i = 0; i < desktops.length; i++) {
+            const d = desktops[i];
+            if (!d || d === startDesktop) continue;
+            const slot = findFreeTile(d);
+            if (slot && moveToDesktopAndTile(win, d, slot)) return;
         }
-        // 2. No free tile: optionally create a new virtual desktop.
+
+        // 3. No free slot on any existing desktop: optionally create one.
         if (autoCreateVirtualDesktopsEnabled()) {
-            if (createDesktopAndTile(win, screens)) return;
+            if (createDesktopAndTile(win)) return;
         }
-        // 3. Leave it floating.
+        // 4. Leave it floating.
     } finally {
         placing = false;
     }
@@ -255,7 +299,7 @@ function autoTileWindow(win) {
 
 // createDesktop(position, name) returns void; a desktop created at
 // position == count is appended, so it becomes the last entry.
-function createDesktopAndTile(win, screens) {
+function createDesktopAndTile(win) {
     const before = (workspace.desktops || []).length;
     try {
         workspace.createDesktop(before, "");
@@ -266,22 +310,10 @@ function createDesktopAndTile(win, screens) {
     const descs = workspace.desktops || [];
     const newDesktop = descs.length > before ? descs[descs.length - 1] : null;
     if (!newDesktop) return false;
-    // Move the window onto the new desktop and view it.
-    try {
-        win.desktops = [newDesktop];
-        workspace.currentDesktop = newDesktop;
-    } catch (e) {
-        print("LonyTiles: desktop switch failed: " + e);
-    }
-    // Tile it into a free slot on the new desktop (default layout has one).
-    for (let i = 0; i < screens.length; i++) {
-        const output = screens[i];
-        const root = customRootFor(output, newDesktop);
-        if (!root) continue;
-        const free = freeLeafTiles(root);
-        if (free.length) { placeInTile(win, free[0], output); return true; }
-    }
-    return false;
+    // The new desktop starts with the default layout, which has free slots.
+    const slot = findFreeTile(newDesktop);
+    if (!slot) return false;
+    return moveToDesktopAndTile(win, newDesktop, slot);
 }
 
 // A window just changed screens. If it is floating on the new screen and a

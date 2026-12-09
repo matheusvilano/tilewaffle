@@ -4,10 +4,10 @@ A thin, **additive** KWin 6 script that tweaks KWin's tiling without replacing i
 
 ## Goals
 - Make keyboard/edge **quick-tiling** (`Meta+Arrow`, drag-to-edge) honor the same gaps the **tiling manager** (Shift+drag / `Meta+T`) already applies — as an opt-in (the native Custom Quick Tile shortcuts already give gapped quick-tiling).
-- **Auto-tile** new windows into free tiles (across all connected monitors).
+- **Auto-tile** new windows into free tiles (across all connected monitors and existing virtual desktops).
 - Make the existing **`Meta+Shift+Left/Right` monitor-move** auto-tile the moved window when a tile is free.
 - **Swap** a window dropped onto an occupied tile with its occupant (no stacking); a floating mover displaces the occupant to floating at the screen centre.
-- **Auto virtual desktop** when no tile is free anywhere (opt-in).
+- **Auto virtual desktop** only when no existing virtual desktop has a free slot (opt-in).
 - **Exceptions** (per-app, a proper add/remove list), a global **`autoTiling`** flag, a **`forceQuickRootTilePadding`** flag for the gaps, and an **`autoCreateVirtualDesktops`** flag.
 
 ## Non-goals (v1)
@@ -32,7 +32,13 @@ A thin, **additive** KWin 6 script that tweaks KWin's tiling without replacing i
 **Rationale for off-by-default:** KWin ships *Custom Quick Tile* shortcuts that snap to the user's `Meta+T` layout — those are gapped natively (they use the custom tiles). So gapped quick-tiling is already achievable without any script; this flag only adds gaps to the classic 8-zone `Meta+Arrow` quick tiles, which is a niche extra, hence opt-in.
 
 ### 2. Auto-tile new windows
-On `workspace.windowAdded(win)`: if `autoTiling` is enabled, `win` is a normal (non-dialog, non-transient) window, and it is not an exception → place it into a **free tile** (a leaf tile with zero windows). Screen order: active screen first, then the rest. If no free tile exists on any screen → leave it floating.
+On `workspace.windowAdded(win)`: if `autoTiling` is enabled, `win` is a normal (non-dialog, non-transient) window, and it is not an exception → place it into a **free tile** (a leaf tile with zero windows). Screen order within a desktop: active screen first, then the rest.
+
+**Slot search order** (the key fix — do not create a new desktop when an existing one has room):
+1. the window's own (current) desktop, across all screens;
+2. any **other existing virtual desktop** that has a free slot, in desktop order — the window is moved onto that desktop (`win.desktops = [d]`), the view follows it (`workspace.currentDesktop = d`), and it is tiled into the free slot;
+3. a newly created virtual desktop, only if `autoCreateVirtualDesktops` is on (feature 5);
+4. otherwise, leave it floating.
 
 ### 3. Auto-tile on monitor-move
 On `win.outputChanged()`: if the window is now **floating** on its new screen and auto-tile applies → place it into a free tile on that screen; else leave it floating. This makes the native `Meta+Shift+Left/Right` (and manual screen drags) auto-tile without rebinding anything.
@@ -43,7 +49,7 @@ On `win.outputChanged()`: if the window is now **floating** on its new screen an
 **Flag:** part of the auto-tile set — gated by `autoTiling`.
 
 ### 5. Auto virtual desktop (opt-in, off by default)
-When auto-tile finds no free tile on any screen, and `autoCreateVirtualDesktops` is on → create a new virtual desktop (via `workspace.createDesktop(count, "")`), move the window onto it, switch to it, and tile it into a free slot on the new desktop (the default layout has one). If creation fails, fall back to floating.
+When auto-tile finds no free tile on **any existing virtual desktop** (step 3 of feature 2), and `autoCreateVirtualDesktops` is on → create a new virtual desktop (via `workspace.createDesktop(count, "")`), move the window onto it, switch to it, and tile it into a free slot on the new desktop (the default layout has one). If creation fails, fall back to floating. This is the last resort: an existing desktop with a free slot is always preferred over creating a new one.
 
 ### 6. Exceptions + switches
 - `autoTiling` (bool, default `true`) — master switch for features 2, 3, 4 & 5.
@@ -57,7 +63,7 @@ When auto-tile finds no free tile on any screen, and `autoCreateVirtualDesktops`
 - **Gaps:** reach a `QuickRootTile` by walking up `win.tile → parent → …` from a quick-tiled window; confirm it is **not** the custom root; set its `padding` to the custom root's `padding` and inset the window frame by that padding. Re-apply on `croot.paddingChanged`, `options.configChanged`, `screensChanged`, `virtualScreenGeometryChanged`.
 - **Free-tile lookup:** custom root → recurse `tile.tiles` to leaf tiles; a free one has `tile.windows.length === 0`. Place via `win.tile = leafTile` (or `leafTile.manage(win)`).
 - **Swap:** track each window's previous tile in a plain object keyed by `win.internalId`. On `tileChanged` into an occupied tile, move each occupant to the mover's previous tile (`occ.tile = oldTile`); if the mover was floating, set `occ.tile = null` and centre it. Centre = `workspace.clientArea(KWin.MaximizeArea, win)` minus the window's size, written to `win.frameGeometry`. A `swapping` flag is the re-entrancy guard.
-- **Virtual desktop:** `workspace.createDesktop(position, name)` returns `void`; a desktop created at `position == count` is appended, so the new one is the **last** entry of `workspace.desktops`. Move the window with `win.desktops = [newDesktop]`, switch with `workspace.currentDesktop = newDesktop`, then tile it.
+- **Virtual desktop:** iterate `workspace.desktops` for the cross-desktop free-slot search (feature 2, step 2). To place on another desktop, move the window with `win.desktops = [d]`, switch the view with `workspace.currentDesktop = d`, then tile it. To create one (last resort, feature 5): `workspace.createDesktop(position, name)` returns `void`; a desktop created at `position == count` is appended, so the new one is the **last** entry of `workspace.desktops`.
 - Identity: `win.internalId` (stable UUID).
 - Screen ordering: `workspace.screens`, active = `workspace.activeScreen`.
 
@@ -96,6 +102,7 @@ When auto-tile finds no free tile on any screen, and `autoCreateVirtualDesktops`
 - Skip dialogs, transients, and special window types on auto-tile (`normalWindow` + `transient` + `specialWindow` checks).
 - Never override a manual move/resize — auto-tile fires only on add / screen-change and only for floating windows; the gap pass is non-force (never repositions) after a manual move.
 - **Swap re-entrancy:** a `swapping` guard prevents the occupant's own `tileChanged` from triggering a further swap.
+- **Existing desktops preferred:** a free slot on any existing virtual desktop is always used before a new desktop is created — never create a desktop when one already has room.
 - **Virtual desktop fallback:** if `createDesktop` fails or the new desktop can't be located, the window is left floating (never lost).
 - **Exceptions type-tolerant:** read as a `StringList`, but also tolerates a legacy comma-separated string.
 - HiDPI: use `clientArea` / tile geometry (logical px), not raw screen geometry.
