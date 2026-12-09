@@ -793,39 +793,53 @@ function onMinimizedChanged(win) {
 // ---------------------------------------------------------------------------
 // Move the focused window to the tile in a given direction (feature 8)
 // ---------------------------------------------------------------------------
-// The leaf tile whose centre is closest to the window's centre along the given
-// direction. The window's current tile (if it has one) is the reference point;
-// a floating window uses its frame. Returns null when no tile lies in that
-// direction.
+// The leaf tile "immediately" in the given direction: it must lie in that
+// direction AND overlap the window on the perpendicular axis (same column for
+// Up/Down, same row for Left/Right). The closest such tile wins; if there is no
+// tile in that direction that overlaps the window, return null (no-op). The
+// window's current tile (if tiled) is the reference; a floating window uses its
+// frame. This is what makes "Up" from a bottom-right tile go to top-right (not
+// top-left): the top-left tile does not horizontally overlap the window.
 function tileInDirection(win, direction) {
     const root = customRoot(win);
     if (!root) return null;
-    let refCx, refCy;
-    if (win.tile && win.tile.absoluteGeometry) {
-        const g = win.tile.absoluteGeometry;
-        refCx = g.x + g.width / 2;
-        refCy = g.y + g.height / 2;
-    } else if (win.frameGeometry) {
-        refCx = win.frameGeometry.x + win.frameGeometry.width / 2;
-        refCy = win.frameGeometry.y + win.frameGeometry.height / 2;
-    } else {
-        return null;
-    }
+    const ref = (win.tile && win.tile.absoluteGeometry)
+        ? win.tile.absoluteGeometry
+        : (win.frameGeometry || null);
+    if (!ref) return null;
+    const refL = ref.x, refR = ref.x + ref.width;
+    const refT = ref.y, refB = ref.y + ref.height;
     let best = null;
     let bestDist = Infinity;
+    let bestOverlap = 0;
     allLeafTiles(root).forEach(function (leaf) {
         if (win.tile && leaf === win.tile) return; // skip the window's own tile
         const g = leaf.absoluteGeometry;
-        if (!g) return;
-        const cx = g.x + g.width / 2;
-        const cy = g.y + g.height / 2;
+        if (!g || !(g.width > 0) || !(g.height > 0)) return;
+        const l = g.x, r = g.x + g.width;
+        const t = g.y, b = g.y + g.height;
         let inDir = false;
         let dist = 0;
-        if (direction === "Right") { inDir = cx > refCx; dist = cx - refCx; }
-        else if (direction === "Left") { inDir = cx < refCx; dist = refCx - cx; }
-        else if (direction === "Down") { inDir = cy > refCy; dist = cy - refCy; }
-        else if (direction === "Up") { inDir = cy < refCy; dist = refCy - cy; }
-        if (inDir && dist < bestDist) { best = leaf; bestDist = dist; }
+        let overlap = 0; // overlap on the perpendicular axis (must be > 0)
+        if (direction === "Right") {
+            inDir = l >= refR; dist = l - refR;
+            overlap = Math.min(b, refB) - Math.max(t, refT); // vertical
+        } else if (direction === "Left") {
+            inDir = r <= refL; dist = refL - r;
+            overlap = Math.min(b, refB) - Math.max(t, refT); // vertical
+        } else if (direction === "Down") {
+            inDir = t >= refB; dist = t - refB;
+            overlap = Math.min(r, refR) - Math.max(l, refL); // horizontal
+        } else if (direction === "Up") {
+            inDir = b <= refT; dist = refT - b;
+            overlap = Math.min(r, refR) - Math.max(l, refL); // horizontal
+        }
+        if (!inDir || overlap <= 0) return;
+        if (dist < bestDist || (dist === bestDist && overlap > bestOverlap)) {
+            best = leaf;
+            bestDist = dist;
+            bestOverlap = overlap;
+        }
     });
     return best;
 }
