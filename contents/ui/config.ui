@@ -13,7 +13,7 @@
       <string>Automatically tile new windows</string>
      </property>
      <property name="toolTip">
-      <string>Place new windows, and windows moved to another monitor, into a free tile. When a window is dropped onto an occupied tile, it swaps with the occupant. If the current desktop is full, other virtual desktops are searched for a free slot. If no slot is free anywhere, the window stays floating.</string>
+      <string>Swaps with the occupant on a used tile. Searches other virtual desktops if this one is full.</string>
      </property>
      <property name="checked">
       <bool>true</bool>
@@ -26,7 +26,7 @@
       <string>Force padding on quick tiles</string>
      </property>
      <property name="toolTip">
-      <string>Gap the classic quick-tile zones (Meta+Arrow / drag-to-edge) by mirroring KWin's native tiling padding (the value set with Meta+T). Off by default: the native Custom Quick Tile shortcuts already give gapped quick-tiling. Enable this to also gap the classic 8-zone quick tiles.</string>
+      <string>Gaps the classic Meta+Arrow quick tiles using the tile editor's padding.</string>
      </property>
      <property name="checked">
       <bool>false</bool>
@@ -39,7 +39,7 @@
       <string>Create a virtual desktop when all tiles are full</string>
      </property>
      <property name="toolTip">
-      <string>When no existing virtual desktop has a free slot, create a new virtual desktop and tile the window there instead of leaving it floating. An existing desktop with room is always preferred over creating a new one.</string>
+      <string>Existing desktops are preferred; a new one is only a last resort.</string>
      </property>
      <property name="checked">
       <bool>false</bool>
@@ -55,7 +55,7 @@
       <string>  Delete a virtual desktop when its last window is closed</string>
      </property>
      <property name="toolTip">
-      <string>When the last window on a virtual desktop is closed, delete that virtual desktop. The first desktop is never deleted. Only available when "Create a virtual desktop when all tiles are full" is enabled.</string>
+      <string>The first desktop is never deleted.</string>
      </property>
      <property name="checked">
       <bool>false</bool>
