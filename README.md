@@ -1,0 +1,46 @@
+# LonyTiles
+
+A small, additive KWin 6 (Plasma 6) script that tweaks tiling **without replacing it**.
+
+KWin's native tiling (the `Meta+T` tile editor, Shift+drag, and drag-to-float) all keep working. LonyTiles just adds a few behaviors on top:
+
+- **Auto-tiling** — new windows are placed into the first free tile (active screen first, then the rest). If no tile is free anywhere, they stay floating.
+- **Monitor-move auto-tile** — when a window is moved to another monitor (the native `Meta+Shift+Left/Right`, or a manual drag), it's placed into a free tile there if one is open, otherwise left floating.
+- **Exceptions** — exclude specific applications from auto-tiling.
+- **`autoTiling` switch** — one flag turns the auto-tiling features on or off.
+- **`forceQuickRootTilePadding` switch (off by default)** — opt-in: also gap the classic quick-tile zones (`Meta+Arrow` / drag-to-edge) by mirroring the padding that Shift+drag tiles already use. KWin already ships *Custom Quick Tile* shortcuts that give gapped quick-tiling natively, so this only matters if you want the classic 8-zone quick tiles gapped too. (KWin hardcodes quick-tile padding to 0 — see KDE bug 530079.)
+
+## Requirements
+- Plasma 6 (KWin 6.3+), Wayland.
+
+## Install
+From this directory:
+```sh
+kpackagetool6 --type KWin/Script --install .
+```
+Then enable it in **System Settings → Window Management → KWin Scripts → LonyTiles**.
+
+To update an install you already have:
+```sh
+kpackagetool6 --type KWin/Script --upgrade .
+```
+
+## Configure
+**System Settings → KWin Scripts → LonyTiles → Configure:**
+- **Auto-tile** — enable/disable auto-tiling of new windows and windows moved to another monitor (on by default).
+- **Quick-tile gaps** — enable/disable gapped classic quick-tile zones (off by default; the native Custom Quick Tile shortcuts already give gapped quick-tiling).
+- **Exceptions** — comma-separated apps to exclude from auto-tiling (WM_CLASS or desktop-file id, e.g. `org.kde.kscreen, firefox`).
+
+The gap size always mirrors KWin's own tiling **padding** (the value in the `Meta+T` tile editor), so there is no separate gap value to configure — change the tile editor's padding and both quick-tile and custom tiles follow.
+
+> Note: the quick-tile-gaps switch is read on tile changes, so it takes effect the next time you quick-tile a window; other changes are applied immediately.
+
+## How it works
+See [docs/lonytiles-spec.md](docs/lonytiles-spec.md).
+
+## Related
+- Upstream fix for the quick-tile gap: [KDE 530079](https://bugs.kde.org/show_bug.cgi?id=530079). If that merges, the gap part becomes native; auto-tile / monitor-move / exceptions remain LonyTiles' value-add.
+- The gaps mechanism is adapted from [quicktilegaps](https://github.com/NasreddinHodja/quicktilegaps) (GPL-3.0).
+
+## License
+GPL-3.0-or-later.

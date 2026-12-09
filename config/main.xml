@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    SPDX-FileCopyrightText: 2026 Matheus Vilano
+    SPDX-License-Identifier: GPL-3.0-or-later
+-->
+<kcfg xmlns="http://www.kde.org/standards/kcfg/1.0"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="http://www.kde.org/standards/kcfg/1.0
+                          http://www.kde.org/standards/kcfg/1.0/kcfg.xsd">
+    <kcfgfile name=""/>
+    <group name="">
+        <entry name="autoTiling" type="Bool">
+            <label>Auto-tile</label>
+            <whatstodo>Automatically place new windows, and windows moved to another monitor, into a free tile.</whatstodo>
+            <default>true</default>
+        </entry>
+        <entry name="forceQuickRootTilePadding" type="Bool">
+            <label>Gapped quick-tile</label>
+            <whatstodo>Gap the classic quick-tile zones (Meta+Arrow / drag-to-edge) by mirroring KWin's native tiling padding. Off by default -- the native Custom Quick Tile shortcuts already give gapped quick-tiling; enable this only to also gap the classic 8-zone quick tiles.</whatstodo>
+            <default>false</default>
+        </entry>
+        <entry name="exceptions" type="StringList">
+            <label>Exceptions</label>
+            <whatstodo>Applications to exclude from auto-tiling (WM_CLASS or desktop-file id), comma-separated.</whatstodo>
+            <default/>
+        </entry>
+    </group>
+</kcfg>

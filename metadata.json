@@ -1,0 +1,21 @@
+{
+    "KPlugin": {
+        "Authors": [
+            {
+                "Email": "62972455+matheusvilano@users.noreply.github.com",
+                "Name": "Matheus Vilano"
+            }
+        ],
+        "Description": "Gapped quick-tiling (mirroring KWin's native padding), auto-tiling of new windows, and auto-tiling on monitor move.",
+        "Icon": "view-grid",
+        "Id": "lonytiles",
+        "Name": "LonyTiles",
+        "Version": "0.1.0",
+        "License": "GPL-3.0-or-later"
+    },
+    "KPackageStructure": "KWin/Script",
+    "X-Plasma-API": "javascript",
+    "X-Plasma-MainScript": "code/main.js",
+    "X-KDE-ConfigModule": "kwin/effects/configs/kcm_kwin4_genericscripted",
+    "X-Plasma-API-Minimum-Version": "6.3"
+}
