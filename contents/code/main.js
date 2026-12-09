@@ -14,8 +14,12 @@
 //   3. Swap: dropping a window onto an occupied tile swaps it with the
 //      occupant (the occupant goes to the mover's previous tile, or floats at
 //      the screen centre if the mover was floating) instead of stacking.
-//   4. Auto-create a virtual desktop when no existing desktop has a free slot
-//      (opt-in).
+//   4. Virtual-desktop management (opt-in):
+//      a. Auto-create a virtual desktop when no existing desktop has a free
+//         slot (autoCreateVirtualDesktops).
+//      b. Delete a virtual desktop when its last window is closed
+//         (deleteVirtualDesktopIfEmpty, requires (a) to be enabled). The first
+//         desktop is never deleted.
 //   5. Per-app exceptions (a proper add/remove list) and an autoTiling switch.
 //   6. Opt-in gapped classic quick-tile zones (forceQuickRootTilePadding,
 //      off by default), mirroring KWin's native tiling padding. KWin already
@@ -54,6 +58,13 @@ function forceQuickRootTilePadding() {
 // window tiled there instead of floating.
 function autoCreateVirtualDesktopsEnabled() {
     return readBool("autoCreateVirtualDesktops", false);
+}
+
+// When on (and autoCreateVirtualDesktops is on), closing the last window on a
+// non-first virtual desktop deletes that desktop.
+function deleteEmptyDesktopsEnabled() {
+    return autoCreateVirtualDesktopsEnabled()
+        && readBool("deleteVirtualDesktopIfEmpty", false);
 }
 
 // Exceptions may be stored as a QStringList (list) or a comma-separated string.
@@ -316,6 +327,46 @@ function createDesktopAndTile(win) {
     return moveToDesktopAndTile(win, newDesktop, slot);
 }
 
+// ---------------------------------------------------------------------------
+// Virtual desktop cleanup (feature 4b): delete a desktop whose last window
+// was just closed
+// ---------------------------------------------------------------------------
+// Number of windows currently on a desktop, excluding a specific window (the
+// one being removed). Works whether or not that window is still in the list
+// when windowRemoved fires.
+function windowCountOnDesktopExcluding(desktop, exceptWin) {
+    let n = 0;
+    workspace.windowList().forEach(function (w) {
+        if (w === exceptWin) return;
+        const ds = w.desktops || [];
+        for (let i = 0; i < ds.length; i++) {
+            if (ds[i] === desktop) { n++; return; }
+        }
+    });
+    return n;
+}
+
+// When the last window on a non-first virtual desktop is closed, delete that
+// desktop. The first desktop is always kept; KWin itself also refuses to
+// delete the last remaining one.
+function maybeDeleteEmptyDesktop(win) {
+    if (!deleteEmptyDesktopsEnabled()) return;
+    if (!win) return;
+    const desktops = win.desktops || [];
+    const first = workspace.desktops && workspace.desktops[0];
+    for (let i = 0; i < desktops.length; i++) {
+        const d = desktops[i];
+        if (!d || d === first) continue;
+        if (windowCountOnDesktopExcluding(d, win) === 0) {
+            try {
+                workspace.removeDesktop(d);
+            } catch (e) {
+                print("LonyTiles: removeDesktop failed: " + e);
+            }
+        }
+    }
+}
+
 // A window just changed screens. If it is floating on the new screen and a
 // tile is free there, tile it; otherwise leave it floating.
 function onScreenMoved(win) {
@@ -445,6 +496,7 @@ workspace.windowAdded.connect(function (win) {
 });
 workspace.windowRemoved.connect(function (win) {
     if (win && win.internalId) delete lastTile[win.internalId];
+    maybeDeleteEmptyDesktop(win);
 });
 
 options.configChanged.connect(function () { regapAll(); });

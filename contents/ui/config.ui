@@ -47,6 +47,22 @@
     </widget>
    </item>
    <item>
+    <widget class="QCheckBox" name="kcfg_deleteVirtualDesktopIfEmpty">
+     <property name="enabled">
+      <bool>false</bool>
+     </property>
+     <property name="text">
+      <string>  Delete a virtual desktop when its last window is closed</string>
+     </property>
+     <property name="toolTip">
+      <string>When the last window on a virtual desktop is closed, delete that virtual desktop. The first desktop is never deleted. Only available when "Create a virtual desktop when all tiles are full" is enabled.</string>
+     </property>
+     <property name="checked">
+      <bool>false</bool>
+     </property>
+    </widget>
+   </item>
+   <item>
     <widget class="QLabel" name="exceptionsLabel">
      <property name="text">
       <string>Exceptions (applications not auto-tiled):</string>
@@ -66,5 +82,12 @@
   </customwidget>
  </customwidgets>
  <resources/>
- <connections/>
+ <connections>
+  <connection>
+   <sender>kcfg_autoCreateVirtualDesktops</sender>
+   <signal>toggled(bool)</signal>
+   <receiver>kcfg_deleteVirtualDesktopIfEmpty</receiver>
+   <slot>setEnabled(bool)</slot>
+  </connection>
+ </connections>
 </ui>

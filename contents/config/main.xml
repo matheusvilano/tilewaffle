@@ -24,6 +24,11 @@
             <whatstodo>When no existing virtual desktop has a free slot, create a new virtual desktop and tile the window there instead of leaving it floating. Existing desktops with room are always preferred.</whatstodo>
             <default>false</default>
         </entry>
+        <entry name="deleteVirtualDesktopIfEmpty" type="Bool">
+            <label>Delete empty virtual desktop</label>
+            <whatstodo>When the last window on a virtual desktop is closed, delete that virtual desktop. Only takes effect when "Create a virtual desktop when all tiles are full" is enabled; the first desktop is never deleted.</whatstodo>
+            <default>false</default>
+        </entry>
         <entry name="exceptions" type="StringList">
             <label>Exceptions</label>
             <whatstodo>Applications to exclude from auto-tiling (WM_CLASS or desktop-file id), one per entry.</whatstodo>

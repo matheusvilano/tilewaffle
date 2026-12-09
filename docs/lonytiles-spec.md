@@ -7,7 +7,7 @@ A thin, **additive** KWin 6 script that tweaks KWin's tiling without replacing i
 - **Auto-tile** new windows into free tiles (across all connected monitors and existing virtual desktops).
 - Make the existing **`Meta+Shift+Left/Right` monitor-move** auto-tile the moved window when a tile is free.
 - **Swap** a window dropped onto an occupied tile with its occupant (no stacking); a floating mover displaces the occupant to floating at the screen centre.
-- **Auto virtual desktop** only when no existing virtual desktop has a free slot (opt-in).
+- **Auto virtual desktop** only when no existing virtual desktop has a free slot (opt-in), and **delete a virtual desktop when its last window is closed** (opt-in, requires the above).
 - **Exceptions** (per-app, a proper add/remove list), a global **`autoTiling`** flag, a **`forceQuickRootTilePadding`** flag for the gaps, and an **`autoCreateVirtualDesktops`** flag.
 
 ## Non-goals (v1)
@@ -48,13 +48,18 @@ On `win.outputChanged()`: if the window is now **floating** on its new screen an
 **Fix:** on `win.tileChanged`, if the new tile already holds other windows, **swap** instead of stack. The mover keeps the tile; each occupant is moved to the mover's *previous* tile (tracked per-window via `lastTile`). If the mover was **floating** (no previous tile), the displaced occupant is un-tiled and centred on its screen's work area. A `swapping` guard prevents re-entrant swap loops.
 **Flag:** part of the auto-tile set — gated by `autoTiling`.
 
-### 5. Auto virtual desktop (opt-in, off by default)
-When auto-tile finds no free tile on **any existing virtual desktop** (step 3 of feature 2), and `autoCreateVirtualDesktops` is on → create a new virtual desktop (via `workspace.createDesktop(count, "")`), move the window onto it, switch to it, and tile it into a free slot on the new desktop (the default layout has one). If creation fails, fall back to floating. This is the last resort: an existing desktop with a free slot is always preferred over creating a new one.
+### 5. Virtual-desktop management (opt-in, off by default)
+Two related, both gated by `autoCreateVirtualDesktops`:
+
+**5a. Auto-create.** When auto-tile finds no free tile on **any existing virtual desktop** (step 3 of feature 2), and `autoCreateVirtualDesktops` is on → create a new virtual desktop (via `workspace.createDesktop(count, "")`), move the window onto it, switch to it, and tile it into a free slot on the new desktop (the default layout has one). If creation fails, fall back to floating. This is the last resort: an existing desktop with a free slot is always preferred over creating a new one.
+
+**5b. Delete-when-empty.** When `deleteVirtualDesktopIfEmpty` is on (requires 5a's flag), closing the **last** window on a non-first virtual desktop deletes that desktop. On `workspace.windowRemoved(win)`, for each desktop the removed window was on, if no other window remains on it (and it is not the first desktop) → `workspace.removeDesktop(d)`. The first desktop is always kept; KWin itself also refuses to delete the last remaining one. In the settings dialog this option is **greyed out** (disabled) whenever `autoCreateVirtualDesktops` is off — wired via a `.ui` signal/slot connection (`kcfg_autoCreateVirtualDesktops.toggled(bool)` → `kcfg_deleteVirtualDesktopIfEmpty.setEnabled(bool)`) plus an initial `enabled=false` default.
 
 ### 6. Exceptions + switches
 - `autoTiling` (bool, default `true`) — master switch for features 2, 3, 4 & 5.
 - `forceQuickRootTilePadding` (bool, default `false`) — switch for feature 1 (gapped classic quick-tile zones).
-- `autoCreateVirtualDesktops` (bool, default `false`) — switch for feature 5 (auto virtual desktop).
+- `autoCreateVirtualDesktops` (bool, default `false`) — switch for feature 5a (auto-create virtual desktop).
+- `deleteVirtualDesktopIfEmpty` (bool, default `false`) — switch for feature 5b (delete a desktop when its last window closes); only effective when `autoCreateVirtualDesktops` is on, and greyed out in the dialog when it is off.
 - `exceptions` (StringList) — apps to skip on auto-tile. Matched against `win.resourceClass` (WM_CLASS) and `win.desktopFileName`. Stored as a `StringList` and edited in the dialog via a proper add/remove **`KEditListWidget`** (not a comma-separated field).
 
 ## Design / mechanism (KWin 6 scripting API)
@@ -72,7 +77,8 @@ When auto-tile finds no free tile on **any existing virtual desktop** (step 3 of
 |---|---|---|---|
 | `autoTiling` | bool | `true` | Enable auto-tile (features 2, 3, 4 & 5) |
 | `forceQuickRootTilePadding` | bool | `false` | Gap the classic quick-tile zones (feature 1) |
-| `autoCreateVirtualDesktops` | bool | `false` | Create a virtual desktop when no tile is free (feature 5) |
+| `autoCreateVirtualDesktops` | bool | `false` | Create a virtual desktop when no existing desktop has a free slot (feature 5a) |
+| `deleteVirtualDesktopIfEmpty` | bool | `false` | Delete a desktop when its last window is closed (feature 5b; requires `autoCreateVirtualDesktops`) |
 | `exceptions` | StringList | `[]` | App ids to skip (WM_CLASS or desktop-file id) |
 
 *(Quick-tile gap mirrors KWin's native `padding`; no separate value.)*
@@ -85,7 +91,7 @@ When auto-tile finds no free tile on **any existing virtual desktop** (step 3 of
     metadata.json          # KPlugin metadata (KWin/Script)
     contents/
       code/main.js         # the script
-      config/main.xml      # KConfig schema (autoTiling, forceQuickRootTilePadding, autoCreateVirtualDesktops, exceptions)
+      config/main.xml      # KConfig schema (autoTiling, forceQuickRootTilePadding, autoCreateVirtualDesktops, deleteVirtualDesktopIfEmpty, exceptions)
       ui/config.ui         # settings dialog (checkboxes + KEditListWidget for exceptions)
     docs/lonytiles-spec.md # this spec
     README.md
@@ -104,6 +110,7 @@ When auto-tile finds no free tile on **any existing virtual desktop** (step 3 of
 - **Swap re-entrancy:** a `swapping` guard prevents the occupant's own `tileChanged` from triggering a further swap.
 - **Existing desktops preferred:** a free slot on any existing virtual desktop is always used before a new desktop is created — never create a desktop when one already has room.
 - **Virtual desktop fallback:** if `createDesktop` fails or the new desktop can't be located, the window is left floating (never lost).
+- **First desktop never deleted:** even with delete-when-empty on, the first (base) desktop is always kept; KWin also independently refuses to delete the last remaining desktop.
 - **Exceptions type-tolerant:** read as a `StringList`, but also tolerates a legacy comma-separated string.
 - HiDPI: use `clientArea` / tile geometry (logical px), not raw screen geometry.
 
