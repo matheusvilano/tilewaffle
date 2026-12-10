@@ -1,0 +1,8 @@
+{
+    "KPlugin": {
+        "Id": "kcm_lonytiles",
+        "Name": "LonyTiles",
+        "Description": "Configure LonyTiles",
+        "License": "GPL-3.0-or-later"
+    }
+}

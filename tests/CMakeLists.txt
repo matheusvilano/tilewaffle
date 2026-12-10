@@ -1,0 +1,15 @@
+cmake_minimum_required(VERSION 3.16)
+project(LonyTilesConfigTests LANGUAGES CXX)
+set(QT_DEFAULT_MAJOR_VERSION 6)
+
+find_package(Qt6 REQUIRED COMPONENTS Widgets UiTools Qml Test)
+find_package(KF6Config REQUIRED)
+find_package(KF6ConfigWidgets REQUIRED)
+find_package(KF6WidgetsAddons REQUIRED)
+
+add_executable(config-dialog config-dialog.cpp ../config/exceptionseditor.cpp)
+target_link_libraries(config-dialog PRIVATE Qt6::Widgets Qt6::UiTools Qt6::Qml Qt6::Test
+    KF6::ConfigCore KF6::ConfigGui KF6::ConfigWidgets KF6::WidgetsAddons)
+enable_testing()
+add_test(NAME config-dialog COMMAND config-dialog "${CMAKE_CURRENT_SOURCE_DIR}/..")
+set_tests_properties(config-dialog PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

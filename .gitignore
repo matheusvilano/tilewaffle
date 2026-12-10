@@ -4,3 +4,8 @@
 .DS_Store
 .idea/
 .vscode/
+
+# CMake build directory
+/build/
+/cmake-build-*/
+/CMakeUserPresets.json

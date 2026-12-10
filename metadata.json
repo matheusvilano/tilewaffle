@@ -16,6 +16,6 @@
     "KPackageStructure": "KWin/Script",
     "X-Plasma-API": "javascript",
     "X-Plasma-MainScript": "code/main.js",
-    "X-KDE-ConfigModule": "kwin/effects/configs/kcm_kwin4_genericscripted",
+    "X-KDE-ConfigModule": "kwin/effects/configs/kcm_lonytiles",
     "X-Plasma-API-Minimum-Version": "6.3"
 }
