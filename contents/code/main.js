@@ -37,13 +37,34 @@ let reconciling = false;    // we are reshaping the tile tree (no swaps/feedback
 let dragSrcOutputName = null; // output the current drag started on (name)
 let dragStartedTiled = false; // the dragged window was tiled when the drag began
 let dragFloated = false;      // the drag un-tiled the window (a move, not a resize)
-const paddingConnected = []; // custom roots whose paddingChanged we already wired
+const paddingConnected = {}; // output/desktop keys only, never retained KWin objects
+let inheritanceDesktops = [];
+let inheritanceSyncing = false;
+let inheritanceTimer = null;
+const pendingDesktopMoves = {};
+let desktopMoveTimer = null;
 // IMPORTANT: never keep Tile objects across operations. KWin deletes a removed
 // tile with deleteLater(), so a stored handle becomes a dangling C++ pointer and
 // touching it crashes the whole compositor. Remember plain geometry instead.
 const lastRect = {};          // window internalId -> last tile rect (plain values)
 const lastOutputName = {};    // window internalId -> last output name (string)
 const lastDesktopId = {};     // window internalId -> desktop id at last tracking
+const lastCustom = {};        // window internalId -> was the last tile a CUSTOM one?
+const tileLost = {};          // window internalId -> tile it lost (maximize detection)
+
+// Fullscreen / borderless handling (feature 9). Like the tile records above,
+// these hold only plain values: desktop ids as strings, output names, rects and
+// booleans. No KWin object is ever kept here.
+const fullscreenState = {};   // window internalId -> { mode, ownDesktopId, ... }
+const reservedSlots = {};     // window internalId -> { rect, outputName, desktopId }
+const borderlessSuppressed = {}; // window internalId -> true until it stops filling
+const pendingMaximize = {};   // window internalId -> maximize requested, ack not yet
+let handlingFullscreen = false;
+
+// KWin's MaximizeMode enum is NOT exported to plain-JS KWin scripts (the global
+// `KWin` object only exposes ClientAreaOption/ElectricBorder), so compare the
+// numeric MaximizeRestore value that `maximizeMode` returns.
+const MAXIMIZE_RESTORE = 0;
 
 // ---------------------------------------------------------------------------
 // Configuration
@@ -82,22 +103,43 @@ function deleteEmptyDesktopsEnabled() {
     return autoCreateVirtualDesktopsEnabled();
 }
 
-// Exceptions may be stored as a QStringList (list) or a comma-separated string.
+// Fullscreen apps/games use the same "Virtual Desktops" switch: with it on they
+// get a dedicated desktop, with it off they float on the current one.
+function virtualDesktopsEnabled() {
+    return autoCreateVirtualDesktopsEnabled();
+}
+
+// QJSEngine arrays are not valid QVariant defaults for KWin's readConfig.
+// Read the StringList as text and decode KConfig's escaped commas/backslashes.
 function exceptionList() {
-    let v = readConfig("exceptions", []);
+    let v = readConfig("exceptions", "org.kde.spectacle,org.flameshot.Flameshot");
     if (v === undefined || v === null) v = [];
     if (!Array.isArray(v)) {
-        v = ("" + v).split(",");
+        const text = String(v);
+        const entries = [];
+        let entry = "";
+        for (let i = 0; i < text.length; i++) {
+            if (text[i] === "\\" && (text[i + 1] === "\\" || text[i + 1] === ",")) {
+                entry += text[++i];
+            } else if (text[i] === ",") {
+                entries.push(entry);
+                entry = "";
+            } else {
+                entry += text[i];
+            }
+        }
+        entries.push(entry);
+        v = entries;
     }
     return v
-        .map(function (s) { return ("" + s).trim().toLowerCase(); })
+        .map(function (s) { return ("" + s).trim(); })
         .filter(function (s) { return s.length > 0; });
 }
 
-// Normalize the window's desktop-file identity to a bare id: it may be a bare
+// Normalize a desktop-file identity to a bare id: it may be a bare
 // id ("org.kde.foo") or a full path ("/opt/.../foo.desktop").
-function desktopFileId(win) {
-    let d = (win.desktopFileName || "").toLowerCase();
+function desktopFileId(value) {
+    let d = String(value || "").trim().toLowerCase();
     if (!d) return "";
     const slash = d.lastIndexOf("/");
     if (slash >= 0) d = d.slice(slash + 1);
@@ -108,10 +150,26 @@ function desktopFileId(win) {
 function isException(win) {
     const list = exceptionList();
     if (!list.length) return false;
-    const cls = (win.resourceClass || "").toLowerCase();
-    const dfn = desktopFileId(win);
+    const cls = String(win.resourceClass || "").toLowerCase();
+    const instance = String(win.resourceName || "").toLowerCase();
+    const dfn = desktopFileId(win.desktopFileName);
     for (let i = 0; i < list.length; i++) {
-        if (list[i] === cls || (dfn && list[i] === dfn)) return true;
+        const entry = list[i];
+        // Absolute .desktop paths are applications, never regex rules.
+        if (entry[0] === "/" && !entry.toLowerCase().endsWith(".desktop")) {
+            const end = entry.lastIndexOf("/");
+            const flags = entry.slice(end + 1);
+            if (end < 1 || (flags !== "" && flags !== "i")) continue;
+            try {
+                if (new RegExp(entry.slice(1, end), flags).test(String(win.caption || ""))) return true;
+            } catch (e) {
+                // Malformed hand-edited config must not interrupt window handling.
+            }
+            continue;
+        }
+        const app = entry.toLowerCase();
+        if (app === cls || (instance && app === instance)
+            || (dfn && desktopFileId(app) === dfn)) return true;
     }
     return false;
 }
@@ -127,19 +185,18 @@ function isException(win) {
 // DropdownMenu, ComboBox).
 function autoTileAllowed(win) {
     return autoTilingEnabled()
-        && swapAllowed(win);
+        && swapAllowed(win) && !isException(win);
 }
 
-// A window the tiling behaviour may act on: a plain top-level window, not an
-// exception. Whether auto-tiling is enabled does NOT enter here, because an
+// A window explicit tiling actions may act on: a plain top-level window.
+// Exceptions and auto-tiling enablement do NOT enter here, because an
 // explicit user action (drag-drop onto a tile, move-to-tile shortcut) should
 // work even when automatic placement is off -- the same way KWin's own tile
 // editor does.
 function swapAllowed(win) {
     return !!win && !!win.normalWindow
         && !win.transient && !win.specialWindow
-        && win.popupWindow !== true
-        && !isException(win);
+        && win.popupWindow !== true;
 }
 
 // ---------------------------------------------------------------------------
@@ -170,27 +227,190 @@ function customRoot(win) {
     return customRootFor(win.output, desktop);
 }
 
+// True when `tile` belongs to the custom-tiling tree (Meta+T / Shift+drag)
+// rather than one of KWin's native quick-tile zones. Maximize keeps a slot
+// reserved only for custom tiles; quick tiles keep KWin's own behavior.
+function isCustomTile(tile, output, desktop) {
+    if (!tile) return false;
+    const root = customRootFor(output, desktop);
+    if (!root) return false;
+    try {
+        let t = tile;
+        for (let i = 0; t && i < 128; i++) {
+            if (t === root) return true;
+            t = t.parent || null;
+        }
+    } catch (e) {}
+    return false;
+}
+
 // Re-gap all quick-tiled windows whenever the custom padding is edited, so the
 // mirrored gaps always track KWin's own tiling padding.
 function connectPaddingChanged(croot) {
-    if (!croot || paddingConnected.indexOf(croot) >= 0) return;
-    paddingConnected.push(croot);
-    croot.paddingChanged.connect(function () { regapAll(); });
+    if (!croot) return;
+    for (const output of workspace.screens || []) {
+        for (const desktop of workspace.desktops || []) {
+            if (customRootFor(output, desktop) !== croot) continue;
+            const outputName = String(output.name);
+            const desktopId = String(desktop.id);
+            const key = JSON.stringify([outputName, desktopId]);
+            if (paddingConnected[key]) return;
+            paddingConnected[key] = true;
+            croot.paddingChanged.connect(function () {
+                inheritPaddingChange(outputName, desktopId);
+                regapAll();
+            });
+            return;
+        }
+    }
 }
 
-// Leaf tiles (no children) that currently hold zero windows.
-function freeLeafTiles(root) {
-    const free = [];
+function layoutInheritanceEnabled() {
+    return readConfig("layoutInheritance", true);
+}
+
+function inheritPaddingChange(outputName, desktopId) {
+    if (!layoutInheritanceEnabled() || inheritanceSyncing) return;
+    const output = (workspace.screens || []).find(function (o) { return o.name === outputName; });
+    const desktop = desktopById(desktopId);
+    if (!output || !desktop) return;
+    const root = customRootFor(output, desktop);
+    if (!root) return;
+    const padding = root.padding;
+    inheritanceSyncing = true;
+    try {
+        for (const d of workspace.desktops || []) {
+            const target = customRootFor(output, d);
+            if (target && target.padding !== padding) target.padding = padding;
+        }
+    } finally {
+        inheritanceSyncing = false;
+    }
+}
+
+function snapshotInheritedLayout(tile) {
+    return {
+        rect: copyRect(tile.relativeGeometry),
+        direction: tile.layoutDirection,
+        children: (tile.tiles || []).map(snapshotInheritedLayout)
+    };
+}
+
+function copyInheritedLayout(root, snapshot) {
+    // Only newly-created, empty desktops are eligible. Never evict occupants.
+    function occupied(tile) {
+        return (tile.windows || []).length > 0 || (tile.tiles || []).some(occupied);
+    }
+    if (occupied(root)) return;
+    let guard = 0;
+    while ((root.tiles || []).length && guard++ < 512) {
+        let leaf = root.tiles[0];
+        while ((leaf.tiles || []).length) leaf = leaf.tiles[0];
+        leaf.remove();
+    }
+    if ((root.tiles || []).length) return;
+    function build(tile, data) {
+        if (!data.children.length) return;
+        // Floating splits append one child. A temporary non-floating parent
+        // prevents KWin from interpreting a split as a sibling insertion.
+        const parent = tile.parent;
+        const parentDirection = parent ? parent.layoutDirection : 0;
+        if (parent) parent.layoutDirection = 1;
+        const count = Math.max(2, data.children.length);
+        for (let i = 0; i < count; i++) tile.split(0);
+        if (parent) parent.layoutDirection = parentDirection;
+        for (let i = 0; i < data.children.length; i++) build(tile.tiles[i], data.children[i]);
+        tile.layoutDirection = 0;
+        if (data.children.length === 1) tile.tiles[1].remove();
+    }
+    function geometry(tile, data) {
+        tile.layoutDirection = 0;
+        if (tile.parent) tile.relativeGeometry = data.rect;
+        for (let i = 0; i < data.children.length; i++) geometry(tile.tiles[i], data.children[i]);
+        // Keep parents floating while assigning child rectangles, so sibling
+        // resize propagation cannot distort the copied proportions.
+    }
+    function directions(tile, data) {
+        for (let i = 0; i < data.children.length; i++) directions(tile.tiles[i], data.children[i]);
+        tile.layoutDirection = data.direction;
+    }
+    build(root, snapshot);
+    geometry(root, snapshot);
+    directions(root, snapshot);
+}
+
+function refreshLayoutInheritance(initial, deferred) {
+    const desktops = workspace.desktops || [];
+    const screens = workspace.screens || [];
+    if (initial) inheritanceDesktops = desktops.map(function (d) { return String(d.id); });
+    // KWin announces a desktop before its per-output tile roots are installed.
+    // Keep the old ID set until those roots exist so the deferred pass still
+    // recognizes it as new.
+    if (screens.some(function (o) {
+        return desktops.some(function (d) { return !customRootFor(o, d); });
+    })) {
+        if (!inheritanceTimer && typeof QTimer !== "undefined") {
+            inheritanceTimer = new QTimer();
+            inheritanceTimer.singleShot = true;
+            inheritanceTimer.interval = 0;
+            inheritanceTimer.timeout.connect(function () {
+                try { refreshLayoutInheritance(false, true); }
+                catch (e) { print("LonyTiles: deferred inheritance failed: " + e); }
+            });
+        }
+        if (inheritanceTimer && !deferred) inheritanceTimer.start();
+        return;
+    }
+    const ids = desktops.map(function (d) { return String(d.id); });
+    const previous = inheritanceDesktops;
+    inheritanceDesktops = ids;
+    // Drop stale identifiers when desktops or outputs disappear.
+    Object.keys(paddingConnected).forEach(function (key) {
+        const pair = JSON.parse(key);
+        if (ids.indexOf(pair[1]) < 0 || !screens.some(function (o) { return o.name === pair[0]; })) {
+            delete paddingConnected[key];
+        }
+    });
+    for (const output of screens) {
+        for (const d of desktops) connectPaddingChanged(customRootFor(output, d));
+        if (!layoutInheritanceEnabled() || !desktops.length) continue;
+        const main = customRootFor(output, desktops[0]);
+        if (!main) continue;
+        for (const d of desktops) {
+            if (initial || previous.indexOf(String(d.id)) >= 0 || d === desktops[0]) continue;
+            const target = customRootFor(output, d);
+            if (target && target !== main && !useDynamicTilingLayout()) {
+                copyInheritedLayout(target, snapshotInheritedLayout(main));
+            }
+        }
+        inheritPaddingChange(String(output.name), String(desktops[0].id));
+    }
+}
+
+// Leaf tiles (no children) that currently hold zero windows. A maximized
+// window's slot is kept reserved: it is empty in KWin's tree but must not be
+// handed to a new window.
+function freeLeafTiles(root, output, desktop) {
+    const empty = [];
     (function walk(tile) {
         if (!tile) return;
         const children = tile.tiles || [];
         if (children.length === 0) {
-            if ((tile.windows || []).length === 0) free.push(tile);
+            if ((tile.windows || []).length === 0) empty.push(tile);
         } else {
             for (let i = 0; i < children.length; i++) walk(children[i]);
         }
     })(root);
-    return free;
+
+    // Leave one empty leaf per maximized-slot reservation. Prefer the leaves
+    // that still match a reservation's remembered rect.
+    const matched = empty.filter(function (l) {
+        return reservationForLeaf(l, output, desktop);
+    });
+    const free = empty.filter(function (l) { return matched.indexOf(l) < 0; });
+    const protect = Math.max(0, reservedCount(output, desktop) - matched.length);
+    const usable = free.length - protect;
+    return usable > 0 ? free.slice(0, usable) : [];
 }
 
 function orderedScreens() {
@@ -233,6 +453,7 @@ function trackTile(win) {
             };
             const d = winDesktop(win);
             if (d && d.id !== undefined) lastDesktopId[win.internalId] = String(d.id);
+            lastCustom[win.internalId] = isCustomTile(tile, win.output, d);
         }
     }
     if (win.output) lastOutputName[win.internalId] = win.output.name;
@@ -323,6 +544,177 @@ function desktopById(id) {
     return null;
 }
 
+function windowByInternalId(id) {
+    if (!id) return null;
+    const wins = workspace.windowList() || [];
+    for (let i = 0; i < wins.length; i++) {
+        if (wins[i] && String(wins[i].internalId) === String(id)) return wins[i];
+    }
+    return null;
+}
+
+// A virtual desktop dedicated to a fullscreen app/game is exclusive: LonyTiles
+// never tiles or reshapes a layout on it.
+function desktopIsFullscreenExclusive(desktop) {
+    if (!desktop) return false;
+    const id = String(desktop.id);
+    let k;
+    for (k in fullscreenState) {
+        const st = fullscreenState[k];
+        if (st && st.mode === "desktop" && String(st.ownDesktopId) === id) return true;
+    }
+    return false;
+}
+
+// The window whose maximized-window slot this leaf is, or null. Reservations
+// are matched by plain geometry + output name + desktop id, never by Tile.
+function reservationForLeaf(leaf, output, desktop) {
+    if (!leaf || !output) return null;
+    const g = leaf.absoluteGeometry;
+    if (!g || typeof g.x !== "number") return null;
+    const d = desktop || workspace.currentDesktop;
+    if (!d) return null;
+    let k;
+    for (k in reservedSlots) {
+        const r = reservedSlots[k];
+        if (!r || r.outputName !== output.name) continue;
+        if (r.desktopId !== undefined && String(r.desktopId) !== String(d.id)) continue;
+        if (rectsClose(g, r.rect)) return k;
+    }
+    return null;
+}
+
+// Every maximized-slot reservation on an output + desktop. The count is the
+// durable part: even if KWin reshapes the tree and a remembered rect no longer
+// matches a leaf, the layout must still keep one slot free per reservation.
+function reservationsOn(output, desktop) {
+    const out = [];
+    if (!output) return out;
+    const d = desktop || workspace.currentDesktop;
+    let k;
+    for (k in reservedSlots) {
+        const r = reservedSlots[k];
+        if (!r || r.outputName !== output.name) continue;
+        if (d && r.desktopId !== undefined
+            && String(r.desktopId) !== String(d.id)) continue;
+        out.push(r);
+    }
+    return out;
+}
+
+function reservedCount(output, desktop) {
+    return reservationsOn(output, desktop).length;
+}
+
+function clearReservations() {
+    let k;
+    for (k in reservedSlots) delete reservedSlots[k];
+    for (k in tileLost) delete tileLost[k];
+}
+
+// Plain rect copy. Never hand a KWin geometry object back to the caller.
+function copyRect(g) {
+    if (!g || typeof g.x !== "number") return null;
+    return { x: g.x, y: g.y, width: g.width, height: g.height };
+}
+
+// A normal top-level window, regardless of the Exceptions list (exceptions
+// only opt out of auto-tiling; fullscreen handling still applies).
+function fullscreenPlainWindow(win) {
+    return !!win && !!win.normalWindow
+        && !win.transient && !win.specialWindow
+        && win.popupWindow !== true;
+}
+
+function windowCoversOutput(win) {
+    if (!win) return false;
+    // Fullscreen uses the FullScreenArea (the whole output, ignoring struts);
+    // a maximized window uses the (usually smaller) MaximizeArea.
+    let o = null;
+    try {
+        o = workspace.clientArea(KWin.FullScreenArea, win);
+    } catch (e) {}
+    if (!o) o = win.output && win.output.geometry;
+    if (!o) return false;
+    const g = win.frameGeometry;
+    if (!g || typeof g.width !== "number" || typeof o.width !== "number") return false;
+    const tol = 4;
+    return Math.abs(g.x - o.x) <= tol
+        && Math.abs(g.y - o.y) <= tol
+        && Math.abs(g.width - o.width) <= tol
+        && Math.abs(g.height - o.height) <= tol;
+}
+
+// True when the window fills the maximize area but not the fullscreen area --
+// i.e. it is a maximized (borderless) window, never a fullscreen game. When
+// there are no struts the two areas coincide and this cannot tell them apart.
+function fillsOnlyMaximizeArea(win) {
+    if (!win) return false;
+    let maxArea = null;
+    let fullArea = null;
+    try {
+        maxArea = workspace.clientArea(KWin.MaximizeArea, win);
+        fullArea = workspace.clientArea(KWin.FullScreenArea, win);
+    } catch (e) {
+        return false;
+    }
+    if (!maxArea || !fullArea) return false;
+    const g = win.frameGeometry;
+    if (!g || typeof g.width !== "number") return false;
+    const tol = 4;
+    const close = function (a) {
+        return Math.abs(g.x - a.x) <= tol && Math.abs(g.y - a.y) <= tol
+            && Math.abs(g.width - a.width) <= tol
+            && Math.abs(g.height - a.height) <= tol;
+    };
+    const sameAreas = Math.abs(maxArea.width - fullArea.width) <= tol
+        && Math.abs(maxArea.height - fullArea.height) <= tol
+        && Math.abs(maxArea.x - fullArea.x) <= tol
+        && Math.abs(maxArea.y - fullArea.y) <= tol;
+    return !sameAreas && close(maxArea);
+}
+
+// `fullScreen` is authoritative. Games that create a screen-sized, borderless
+// window without requesting fullscreen are caught by the geometric heuristic.
+// A lone full tile can cover the whole output and must not be mistaken for a
+// game. A screen-sized frame that outgrows a smaller tile is a mode transition.
+function isFullscreenLike(win) {
+    if (!fullscreenPlainWindow(win)) return false;
+    if (win.fullScreen === true) return true;
+    // A game may map windowed, get auto-tiled, then apply its saved borderless
+    // mode. Accept a screen-sized frame that has outgrown its tile. A lone
+    // screen-sized tile itself is not evidence of a fullscreen request.
+    if (win.tile && !(win.tile.padding > 4) && rectsClose(win.tile.absoluteGeometry,
+        workspace.clientArea(KWin.FullScreenArea, win))) return false;
+    // KWin's maximize() forgets the tile BEFORE it resizes the window, but the
+    // client's maximize ack (and therefore maximizeMode) can arrive later. A
+    // requested/just-lost/reserved maximize is not a borderless game.
+    if (pendingMaximize[win.internalId]) return false;
+    if (tileLost[win.internalId] || reservedSlots[win.internalId]) return false;
+    if (win.maximizeMode !== undefined && win.maximizeMode !== MAXIMIZE_RESTORE) {
+        return false;
+    }
+    if (win.noBorder !== true) return false;
+    // A panel makes the maximize area smaller than the fullscreen area; filling
+    // only the former is a maximized window, not a game.
+    if (fillsOnlyMaximizeArea(win)) return false;
+    return windowCoversOutput(win);
+}
+
+// A managed fullscreen window that floats on `desktop` (Virtual Desktops off).
+function hasFloatingFullscreenOn(desktop) {
+    if (!desktop) return false;
+    return workspace.windowList().some(function (w) {
+        if (!w || w.minimized || isException(w) || !sameDesktopAs(w, desktop.id)) return false;
+        const st = fullscreenState[w.internalId];
+        if (st && st.mode === "desktop") return false;
+        // Mode switches may briefly precede our bookkeeping signals. Visibility
+        // follows the live window, not only the entry/exit registry.
+        return (st && st.mode === "float")
+            || (autoTilingEnabled() && isFullscreenLike(w));
+    });
+}
+
 // The tile a dragged window vacated, looked up on the screen and desktop the
 // drag STARTED on. A drag handler cannot use rememberedTile(): by the time the
 // window is dropped its output (and possibly its desktop) already point at the
@@ -346,6 +738,8 @@ function clearTracking() {
     for (k in lastRect) delete lastRect[k];
     for (k in lastOutputName) delete lastOutputName[k];
     for (k in lastDesktopId) delete lastDesktopId[k];
+    for (k in lastCustom) delete lastCustom[k];
+    clearReservations(); // screen geometry changes invalidate reserved rects
 }
 
 // Centre a (floating) window on its screen's work area.
@@ -436,6 +830,13 @@ function swapOnDrop(win, hadTile, srcOutputName) {
     if (!win || !swapAllowed(win)) return false;
     const newTile = win.tile;
     if (!newTile || !isLeafTile(newTile)) return false;
+    // A window explicitly dropped into a maximized window's reserved slot takes
+    // that slot; the maximized window will join the layout normally when it is
+    // restored. Do this even when the leaf is otherwise empty (no swap).
+    const reservedOwner = reservationForLeaf(newTile, win.output, winDesktop(win));
+    if (reservedOwner && String(reservedOwner) !== String(win.internalId)) {
+        delete reservedSlots[reservedOwner];
+    }
     // Dropped back on the tile it started on: not a move, leave it (and any
     // window it already shared the tile with) alone.
     const originRect = hadTile ? lastRect[win.internalId] : null;
@@ -492,12 +893,13 @@ function swapOnDrop(win, hadTile, srcOutputName) {
 // Returns {tile, output} or null.
 function findFreeTile(desktop) {
     if (!desktop) return null;
+    if (desktopIsFullscreenExclusive(desktop)) return null;
     const screens = orderedScreens();
     for (let i = 0; i < screens.length; i++) {
         const output = screens[i];
         const root = customRootFor(output, desktop);
         if (!root) continue;
-        const free = freeLeafTiles(root);
+        const free = freeLeafTiles(root, output, desktop);
         if (free.length) return { tile: free[0], output: output };
     }
     return null;
@@ -533,8 +935,22 @@ function moveToDesktopAndTile(win, desktop, slot) {
 //   2. any other EXISTING virtual desktop with a free slot (desktop order);
 //   3. a newly created virtual desktop (opt-in);
 //   4. floating.
-function autoTileWindow(win) {
-    if (!autoTileAllowed(win)) return;
+// A window that is maximized, or whose maximize the client has not acked yet.
+// Such a window must not be auto-tiled: it is handled by the reservation (9a).
+function isMaximizedLike(win) {
+    if (!win) return false;
+    if (win.maximizeMode !== undefined && win.maximizeMode !== MAXIMIZE_RESTORE) {
+        return true;
+    }
+    return !!pendingMaximize[win.internalId];
+}
+
+function autoTileWindow(win, force) {
+    if (!win || isException(win)) return;
+    if (!(force ? swapAllowed(win) : autoTileAllowed(win))) return;
+    if (fullscreenState[win.internalId] || reservedSlots[win.internalId]) return;
+    if (!force && isMaximizedLike(win)) return; // maximized: reservation owns it
+    if (!force && isFullscreenLike(win)) return; // fullscreen handling owns it
     const startDesktop = (win.desktops && win.desktops.length > 0)
         ? win.desktops[0]
         : workspace.currentDesktop;
@@ -554,6 +970,7 @@ function autoTileWindow(win) {
         for (let i = 0; i < desktops.length; i++) {
             const d = desktops[i];
             if (!d || d === startDesktop) continue;
+            if (desktopIsFullscreenExclusive(d)) continue;
             const slot = findFreeTile(d);
             if (slot && moveToDesktopAndTile(win, d, slot)) return;
         }
@@ -584,8 +1001,12 @@ function autoTileExisting() {
         for (let i = 0; i < wins.length; i++) {
             const w = wins[i];
             if (!w || w.minimized || w.tile) continue;
+            if (fullscreenState[w.internalId] || reservedSlots[w.internalId]) continue;
+            if (isMaximizedLike(w)) continue; // stay maximized, do not tile
+            if (isFullscreenLike(w)) continue; // fullscreen handling owns it
             if (!autoTileAllowed(w)) continue;
             const desktop = winDesktop(w);
+            if (desktopIsFullscreenExclusive(desktop)) continue;
             try {
                 if (useDynamicTilingLayout()) {
                     // Own screen first, then the other screens on this desktop.
@@ -617,6 +1038,7 @@ function createDesktopAndTile(win) {
     const before = (workspace.desktops || []).length;
     try {
         workspace.createDesktop(before, "");
+        refreshLayoutInheritance(false);
     } catch (e) {
         print("LonyTiles: createDesktop failed: " + e);
         return false;
@@ -656,10 +1078,14 @@ function maybeDeleteEmptyDesktop(win) {
     if (!deleteEmptyDesktopsEnabled()) return;
     if (!win) return;
     const desktops = win.desktops || [];
-    const first = workspace.desktops && workspace.desktops[0];
+    const live = workspace.desktops || [];
+    const first = live[0];
     for (let i = 0; i < desktops.length; i++) {
         const d = desktops[i];
         if (!d || d === first) continue;
+        // The fullscreen path may already have removed a dedicated desktop;
+        // never hand a stale VirtualDesktop back to removeDesktop.
+        if (live.indexOf(d) < 0) continue;
         if (windowCountOnDesktopExcluding(d, win) === 0) {
             try {
                 workspace.removeDesktop(d);
@@ -681,10 +1107,24 @@ function maybeDeleteEmptyDesktop(win) {
 function onScreenMoved(win) {
     if (placing || swapping) return;
     if (interactive) return; // a manual drag is placing it on purpose
+    if (!win) return;
+    if (fullscreenState[win.internalId]) return; // managed fullscreen: leave it alone
+    if (reservedSlots[win.internalId]) {
+        // A maximized window's slot belongs to its old output; the window has
+        // moved, so release the reservation and let the old layout reflow.
+        const res = reservedSlots[win.internalId];
+        delete reservedSlots[win.internalId];
+        if (res && useDynamicTilingLayout()) {
+            const resOut = outputByName(res.outputName);
+            if (resOut) shrinkScreen(resOut, desktopById(res.desktopId));
+        }
+        return;
+    }
     if (!autoTileAllowed(win)) return;
     const dstOutput = win.output;
     if (!dstOutput) return;
     const desktop = winDesktop(win);
+    if (desktopIsFullscreenExclusive(desktop)) return; // game desktop: never tile
     const srcOutput = outputByName(lastOutputName[win.internalId]);
     const srcTile = rememberedTile(win); // the tile it left (or null if floating)
 
@@ -708,7 +1148,7 @@ function onScreenMoved(win) {
             // pipeline the dynamic case uses, just without reshaping.
             const dstRoot = customRootFor(dstOutput, desktop);
             if (!dstRoot) return;
-            const free = freeLeafTiles(dstRoot);
+            const free = freeLeafTiles(dstRoot, dstOutput, desktop);
             if (free.length) {
                 placeInTile(win, free[0], dstOutput);
             } else {
@@ -786,7 +1226,7 @@ function sameRect(a, b) {
 //   force = false -> only a no-op check; never reposition a user-moved window.
 function applyGap(win, force) {
     if (!forceQuickRootTilePadding()) return; // feature disabled
-    if (!win || !win.output) return;
+    if (!win || !win.output || isException(win)) return;
     const tile = win.tile;
     if (!tile) return; // floating: nothing to gap
     const root = topmost(tile);
@@ -949,23 +1389,30 @@ function sortLeaves(root) {
     });
 }
 
-function emptyLeafTiles(root) {
+function emptyLeafTiles(root, output, desktop) {
     return allLeafTiles(root).filter(function (l) {
         return (l.windows || []).length === 0;
     });
 }
 
-function firstEmptyLeaf(root) {
-    const free = emptyLeafTiles(root);
+function firstEmptyLeaf(root, output, desktop) {
+    const free = freeLeafTiles(root, output, desktop);
     return free.length ? free[0] : null;
 }
 
 // The leaf to split next (and the direction) to approach the canonical form.
 // Splitting never destroys a window: KWin keeps a leaf's window on one half, or
 // re-manages it into the new children.
-function chooseSplit(root, landscape) {
-    const leaves = allLeafTiles(root);
-    if (!leaves.length) return null;
+function chooseSplit(root, landscape, output, desktop) {
+    const all = allLeafTiles(root);
+    if (!all.length) return null;
+    // Prefer not to split a maximized window's reserved slot: splitting it
+    // would erase its remembered rect. Split an ordinary leaf first and fall
+    // back to a reserved one only when nothing else exists.
+    const unreserved = all.filter(function (l) {
+        return !reservationForLeaf(l, output, desktop);
+    });
+    const leaves = unreserved.length ? unreserved : all;
     if (leaves.length === 1) {
         return {
             tile: leaves[0],
@@ -995,11 +1442,15 @@ function chooseSplit(root, landscape) {
 
 // Remove strictly empty non-root leaves until at most `minLeaves` remain.
 // Removing an empty leaf lets KWin promote a lone sibling; loop until stable.
-function removeEmptyLeaves(root, minLeaves) {
-    const floor = (typeof minLeaves === "number") ? minLeaves : 0;
+// A leaf reserved for a maximized window is not empty for this purpose.
+function removeEmptyLeaves(root, minLeaves, output, desktop) {
+    const base = (typeof minLeaves === "number") ? minLeaves : 0;
+    const floor = Math.max(base, reservedCount(output, desktop));
     let guard = 0;
     while (guard++ < 32 && allLeafTiles(root).length > floor) {
-        const empty = emptyLeafTiles(root).filter(function (l) { return l !== root; });
+        const empty = emptyLeafTiles(root, output, desktop).filter(function (l) {
+            return l !== root && !reservationForLeaf(l, output, desktop);
+        });
         if (!empty.length) break;
         let removed = false;
         for (let i = 0; i < empty.length; i++) {
@@ -1018,12 +1469,13 @@ function removeEmptyLeaves(root, minLeaves) {
 // Drop empty leaves on a screen so the layout tracks the window count.
 function shrinkScreen(output, desktop) {
     if (!useDynamicTilingLayout() || !output) return;
+    if (desktopIsFullscreenExclusive(desktop)) return;
     const root = customRootFor(output, desktop);
     if (!root) return;
     const wasReconciling = reconciling;
     reconciling = true;
     try {
-        removeEmptyLeaves(root, 0);
+        removeEmptyLeaves(root, 0, output, desktop);
         trackAllInRoot(root); // promotion changes sibling geometry silently
     } finally {
         reconciling = wasReconciling;
@@ -1036,26 +1488,32 @@ function shrinkScreen(output, desktop) {
 // empty ones, so no live window is ever un-tiled by the tree surgery itself.
 function ensureLayout(output, desktop, extraWin) {
     if (!useDynamicTilingLayout() || !output) return false;
+    if (desktopIsFullscreenExclusive(desktop)) return false;
     const root = customRootFor(output, desktop);
     if (!root) return false;
 
     let wins = collectTiledWindows(root);
     if (extraWin && wins.indexOf(extraWin) < 0) wins.push(extraWin);
-    if (!wins.length) return true; // empty: a single tile is canonical
+
+    // A maximized window keeps its slot even though KWin removed the window
+    // from it. Count every reserved slot as occupied, and never split or
+    // remove one while reshaping the layout.
+    const reserved = reservedCount(output, desktop);
+    if (!wins.length && !reserved) return true; // empty: single tile is canonical
 
     const landscape = monitorIsLandscape(output);
     const cap = landscape ? 4 : 2;
-    const N = Math.min(wins.length, cap);
+    const N = Math.min(wins.length + reserved, cap);
 
     const wasReconciling = reconciling;
     reconciling = true; // suppress swaps while we rearrange
     try {
-        // 1. Drop surplus empty leaves (never touch an occupied one).
-        removeEmptyLeaves(root, N);
+        // 1. Drop surplus empty leaves (never touch an occupied or reserved one).
+        removeEmptyLeaves(root, N, output, desktop);
         // 2. Grow: split leaves until there is one per window.
         let guard = 0;
         while (allLeafTiles(root).length < N && guard++ < 8) {
-            const choice = chooseSplit(root, landscape);
+            const choice = chooseSplit(root, landscape, output, desktop);
             if (!choice || !choice.tile) break;
             try {
                 choice.tile.split(choice.dir);
@@ -1069,7 +1527,9 @@ function ensureLayout(output, desktop, extraWin) {
         //    now-empty leaves. The new window is never floated here.
         guard = 0;
         while (allLeafTiles(root).length > N && guard++ < 8) {
-            const leaves = sortLeaves(root);
+            const leaves = sortLeaves(root).filter(function (l) {
+                return !reservationForLeaf(l, output, desktop);
+            });
             const leaf = leaves[leaves.length - 1];
             if (!leaf) break;
             const victims = (leaf.windows || []).filter(function (w) { return w !== extraWin; });
@@ -1083,11 +1543,13 @@ function ensureLayout(output, desktop, extraWin) {
                 break; // could not empty it; leave the layout alone
             }
         }
-        // 4. One window per leaf, in reading order.
+        // 4. One window per leaf, in reading order, skipping reserved slots.
         const leaves = sortLeaves(root);
-        for (let i = 0; i < N && i < leaves.length; i++) {
-            const w = wins[i];
+        let wi = 0;
+        for (let i = 0; i < leaves.length && wi < wins.length; i++) {
             const leaf = leaves[i];
+            if (reservationForLeaf(leaf, output, desktop)) continue;
+            const w = wins[wi++];
             if (!w || !leaf) continue;
             if (w.tile !== leaf) {
                 try {
@@ -1117,10 +1579,10 @@ function placeOnScreen(win, output, desktop) {
     const root = customRootFor(output, desktop);
     if (!root) return false;
     const landscape = monitorIsLandscape(output);
-    let leaf = firstEmptyLeaf(root);
+    let leaf = firstEmptyLeaf(root, output, desktop);
     if (!leaf) {
         if (allLeafTiles(root).length >= (landscape ? 4 : 2)) return false;
-        const choice = chooseSplit(root, landscape);
+        const choice = chooseSplit(root, landscape, output, desktop);
         if (!choice || !choice.tile) return false;
         const wasReconciling = reconciling;
         reconciling = true;
@@ -1131,7 +1593,7 @@ function placeOnScreen(win, output, desktop) {
         } finally {
             reconciling = wasReconciling;
         }
-        leaf = firstEmptyLeaf(root);
+        leaf = firstEmptyLeaf(root, output, desktop);
     }
     if (!leaf) return false;
     placeInTile(win, leaf, output);
@@ -1151,6 +1613,7 @@ function normalizeAll() {
     placing = true;
     try {
         for (let d = 0; d < desktops.length; d++) {
+            if (desktopIsFullscreenExclusive(desktops[d])) continue;
             for (let s = 0; s < screens.length; s++) {
                 ensureLayout(screens[s], desktops[d]);
             }
@@ -1163,9 +1626,10 @@ function normalizeAll() {
 // Does `output`/`desktop` have room for one more window (an empty leaf, or a
 // leaf to split below the screen's cap)? Read-only; does not move anything.
 function screenHasRoom(output, desktop) {
+    if (desktopIsFullscreenExclusive(desktop)) return false;
     const root = customRootFor(output, desktop);
     if (!root) return false;
-    if (firstEmptyLeaf(root)) return true;
+    if (firstEmptyLeaf(root, output, desktop)) return true;
     return allLeafTiles(root).length < capFor(output);
 }
 
@@ -1185,6 +1649,7 @@ function dynamicAutoTile(win, startDesktop) {
     try {
         const tryScreen = function (output, d) {
             if (!output || !d) return false;
+            if (desktopIsFullscreenExclusive(d)) return false;
             if (!screenHasRoom(output, d)) return false;
             const movedDesktop = (d !== startDesktop);
             if (movedDesktop) {
@@ -1220,6 +1685,7 @@ function dynamicAutoTile(win, startDesktop) {
             const before = (workspace.desktops || []).length;
             try {
                 workspace.createDesktop(before, "");
+                refreshLayoutInheritance(false);
             } catch (e) {
                 return false;
             }
@@ -1238,6 +1704,444 @@ function dynamicAutoTile(win, startDesktop) {
 }
 
 // ---------------------------------------------------------------------------
+// Fullscreen / borderless apps and games (feature 9)
+//
+// With the Virtual Desktops option ON, a fullscreen app/game is moved to a
+// dedicated desktop (created on first use, reused if it still exists) and the
+// view follows it. That desktop is exclusive: LonyTiles never tiles another
+// window onto it. Exiting fullscreen returns the window to its origin desktop,
+// restores the previous placement when possible, and deletes the dedicated
+// desktop if it is now empty.
+//
+// With the option OFF, the window stays on the current desktop as a floating
+// fullscreen window. Its tile is freed (so the layout reflows), it is never
+// auto-tiled while it is fullscreen, and focusing a tiled window raises the
+// whole tiled layout over it (the "Alt+Tab shows all tiles" behaviour).
+//
+// State is plain data only: desktop ids as strings, output names, rects and
+// booleans. A window's tile is also never held during a transition.
+// ---------------------------------------------------------------------------
+function createDesktopAtEnd() {
+    const before = (workspace.desktops || []).length;
+    try {
+        workspace.createDesktop(before, "");
+        refreshLayoutInheritance(false);
+    } catch (e) {
+        print("LonyTiles: createDesktop failed: " + e);
+        return null;
+    }
+    const descs = workspace.desktops || [];
+    return descs.length > before ? descs[descs.length - 1] : null;
+}
+
+function switchToDesktop(desktop) {
+    if (!desktop) return;
+    try { workspace.currentDesktop = desktop; } catch (e) {}
+}
+
+function switchToOriginDesktop(st) {
+    if (!st) return;
+    switchToDesktop(desktopById(st.originDesktopId));
+}
+
+function switchToOwnDesktop(st) {
+    if (!st) return;
+    switchToDesktop(desktopById(st.ownDesktopId));
+}
+
+// Enter fullscreen handling for one window. `existing` is used at load/enable:
+// a fullscreen window already alone on a non-first desktop is assumed to
+// already be on its dedicated desktop, so no duplicate desktop is created.
+function enterFullscreen(win, existing) {
+    if (!win || !win.internalId) return;
+    if (isException(win)) return;
+    if (fullscreenState[win.internalId]) return;
+    if (!autoTilingEnabled()) return; // fullscreen handling is part of auto-tiling
+
+    const id = win.internalId;
+    const originDesktop = winDesktop(win);
+    const state = {
+        mode: "float",
+        ownDesktopId: null,
+        originDesktopId: originDesktop ? String(originDesktop.id) : null,
+        originOutputName: win.output ? win.output.name : null,
+        preRect: null,
+        wasTiled: false,
+        fromReservation: false,
+        borderless: win.fullScreen !== true,
+        manualExit: false
+    };
+
+    if (win.tile) {
+        state.wasTiled = true;
+        state.preRect = copyRect(win.tile.absoluteGeometry);
+    } else if (reservedSlots[id]) {
+        // A maximized window going fullscreen keeps its slot reserved while it
+        // is away; leaveFullscreen releases it just before restoring.
+        state.wasTiled = true;
+        state.fromReservation = true;
+        state.preRect = copyRect(reservedSlots[id].rect);
+    } else {
+        state.preRect = copyRect(win.frameGeometry);
+    }
+
+    delete borderlessSuppressed[id];
+    delete tileLost[id];
+    fullscreenState[id] = state;
+
+    const wasPlacing = placing;
+    const wasHandlingFullscreen = handlingFullscreen;
+    handlingFullscreen = true;
+    placing = true;
+    try {
+        if (win.tile) {
+            // requestTile(nullptr) restores geometryRestore, even when the
+            // window is fullscreen. Capture the intended screen before that
+            // resize can move the window's output, then replace the stale rect.
+            const fullscreenRect = state.borderless
+                ? copyRect(win.frameGeometry)
+                : copyRect(workspace.clientArea(KWin.FullScreenArea, win));
+            try {
+                win.tile = null; // free the tile so the layout reflows
+                if (fullscreenRect) win.frameGeometry = fullscreenRect;
+            } catch (e) {
+                print("LonyTiles: untile on fullscreen failed: " + e);
+            }
+            if (win.output) shrinkScreen(win.output, originDesktop);
+        }
+
+        if (!virtualDesktopsEnabled()) {
+            state.mode = "float";
+            return; // leave it floating on the origin desktop
+        }
+
+        let own = null;
+        if (existing && originDesktop) {
+            const first = (workspace.desktops || [])[0];
+            if (originDesktop !== first
+                && windowCountOnDesktopExcluding(originDesktop, win) === 0) {
+                own = originDesktop; // already on a desktop of its own
+            }
+        }
+        if (!own) own = createDesktopAtEnd();
+        if (!own) return; // creation failed: stay floating
+
+        state.mode = "desktop";
+        state.ownDesktopId = String(own.id);
+        let reusedOrigin = false;
+        if (existing && own === originDesktop) {
+            // Reusing a pre-existing dedicated desktop: there is no separate
+            // origin to go back to, so fall back to the first desktop.
+            const first = (workspace.desktops || [])[0];
+            state.originDesktopId = first ? String(first.id) : null;
+            reusedOrigin = true;
+        }
+        try {
+            win.desktops = [own];
+        } catch (e) {
+            print("LonyTiles: fullscreen desktop move failed: " + e);
+            state.mode = "float";
+            state.ownDesktopId = null;
+            return;
+        }
+        // At load, a game already alone on its own desktop must not yank the
+        // view away from wherever the user is.
+        if (!reusedOrigin) switchToDesktop(own);
+    } finally {
+        placing = wasPlacing;
+        handlingFullscreen = wasHandlingFullscreen;
+    }
+}
+
+// Put a window back into the tile/floating placement it had before fullscreen.
+function restoreOriginPlacement(win, st) {
+    if (!win || !st) return;
+    // Do not give a minimized window a tile: the unminimize path owns that.
+    if (win.minimized) return;
+    if (!st.wasTiled) {
+        if (st.borderless) return; // the entry "rect" was the full screen itself
+        const desktop = desktopById(st.originDesktopId) || winDesktop(win);
+        if (desktop && !sameDesktopAs(win, desktop.id)) {
+            try { win.desktops = [desktop]; } catch (e) {}
+        }
+        const out = outputByName(st.originOutputName) || win.output;
+        if (out && win.output && win.output.name !== out.name) {
+            try { workspace.sendClientToScreen(win, out); } catch (e) {}
+        }
+        // KWin restores the pre-fullscreen geometry itself; a borderless app
+        // that shrank on its own already has the right geometry. Never force a
+        // remembered rect here -- it could be the fullscreen rect itself.
+        return;
+    }
+
+    const desktop = desktopById(st.originDesktopId) || winDesktop(win);
+    const out = outputByName(st.originOutputName) || win.output;
+    const root = out ? customRootFor(out, desktop) : null;
+    const leaf = (root && st.preRect) ? findLeafByRect(root, st.preRect) : null;
+    if (leaf && (leaf.windows || []).length === 0
+        && !reservationForLeaf(leaf, out, desktop)) {
+        placeInTile(win, leaf, out);
+        trackTile(win);
+        return;
+    }
+    autoTileWindow(win, true); // slot is gone: normal new-window pipeline
+}
+
+// Leave fullscreen handling for one window. The dedicated desktop is returned
+// to and removed when empty, even if the option was switched off meanwhile.
+function leaveFullscreen(win) {
+    if (!win || !win.internalId) return;
+    const id = win.internalId;
+    const st = fullscreenState[id];
+    if (!st) return;
+    delete fullscreenState[id];
+    delete reservedSlots[id];
+    delete tileLost[id];
+    // Stop the borderless heuristic from re-entering while the window is still
+    // screen-sized on its way back to a tile/windowed geometry.
+    borderlessSuppressed[id] = true;
+
+    const wasPlacing = placing;
+    placing = true;
+    try {
+        if (st.mode === "desktop") {
+            const own = desktopById(st.ownDesktopId);
+            let origin = desktopById(st.originDesktopId);
+            if (!origin) {
+                const descs = workspace.desktops || [];
+                origin = descs[0] || null;
+            }
+            if (origin) {
+                try { win.desktops = [origin]; } catch (e) {}
+                switchToDesktop(origin);
+            }
+            if (own && own !== origin
+                && windowCountOnDesktopExcluding(own, win) === 0) {
+                const first = (workspace.desktops || [])[0];
+                if (own !== first) {
+                    try { workspace.removeDesktop(own); } catch (e) {}
+                }
+            }
+        }
+        if (isException(win)) return; // finish desktop cleanup, but do not re-tile
+        if (st.fromReservation && !st.manualExit
+            && isMaximizedLike(win) && st.preRect) {
+            // The window came back to its maximized state over its old slot:
+            // keep the slot reserved until the user unmaximizes it (the
+            // ordinary maximize handler would do the same).
+            reservedSlots[id] = {
+                rect: copyRect(st.preRect),
+                outputName: st.originOutputName,
+                desktopId: st.originDesktopId
+            };
+        } else if (!st.manualExit) {
+            restoreOriginPlacement(win, st);
+        }
+    } finally {
+        placing = wasPlacing;
+    }
+}
+
+// The single entry point for fullscreen transitions. Idempotent and guarded
+// against re-entrancy (moving a window to another desktop, or restoring it,
+// emits geometry/fullscreen/desktop signals of its own).
+function maybeFullscreenTransition(win) {
+    if (!win || handlingFullscreen) return;
+    if (!fullscreenPlainWindow(win)) return;
+    const id = win.internalId;
+    const st = fullscreenState[id];
+
+    if (st) {
+        // Games can leave protocol fullscreen for borderless without ever
+        // showing a smaller frame. Keep managing that continuous screen-sized
+        // window rather than suppressing borderless detection on "exit".
+        if (!st.borderless && win.fullScreen !== true && win.noBorder
+            && !isMaximizedLike(win) && windowCoversOutput(win)) {
+            st.borderless = true;
+        }
+        const stillFullscreen = st.borderless
+            ? isFullscreenLike(win)
+            : (win.fullScreen === true);
+        if (!stillFullscreen) {
+            if (interactive) st.manualExit = true;
+            handlingFullscreen = true;
+            try {
+                leaveFullscreen(win);
+            } finally {
+                handlingFullscreen = false;
+            }
+        }
+        return;
+    }
+
+    if (isException(win)) return;
+    if (!isFullscreenLike(win)) {
+        if (borderlessSuppressed[id] && !windowCoversOutput(win)) {
+            delete borderlessSuppressed[id];
+        }
+        return;
+    }
+    if (borderlessSuppressed[id] && win.fullScreen !== true) return;
+
+    handlingFullscreen = true;
+    try {
+        enterFullscreen(win, false);
+    } finally {
+        handlingFullscreen = false;
+    }
+}
+
+// Handle windows that were already fullscreen when the script (re)loaded or
+// when auto-tiling was switched on.
+function handleExistingFullscreen() {
+    if (!autoTilingEnabled()) return;
+    const wins = (workspace.windowList() || []).slice();
+    const wasPlacing = placing;
+    placing = true;
+    try {
+        for (let i = 0; i < wins.length; i++) {
+            const w = wins[i];
+            if (!w || fullscreenState[w.internalId]) continue;
+            if (!isFullscreenLike(w)) continue;
+            enterFullscreen(w, true);
+        }
+    } finally {
+        placing = wasPlacing;
+    }
+}
+
+// Raise every tiled window on `desktop` above an inactive floating fullscreen
+// window, so Alt+Tab (or focusing one tile) reveals the whole layout.
+function raiseTiledWindowsOnDesktop(desktop) {
+    if (!desktop || !hasFloatingFullscreenOn(desktop)) return;
+    if (typeof workspace.raiseWindow !== "function") return;
+    const stack = (workspace.stackingOrder || workspace.windowList() || []).slice();
+    for (let i = 0; i < stack.length; i++) {
+        const w = stack[i];
+        if (!w || !w.tile || isException(w)) continue;
+        if (!sameDesktopAs(w, desktop.id)) continue;
+        try { workspace.raiseWindow(w); } catch (e) {}
+    }
+}
+
+function onWindowActivated(win) {
+    // Use live windows, never retain KWin objects between signals. Let the
+    // maximize acknowledgement restore the reserved tile through its usual path.
+    if (autoTilingEnabled() && !interactive) {
+        Object.keys(reservedSlots).forEach(function (id) {
+            const previous = windowByInternalId(id);
+            if (!previous || previous === win || previous.minimized
+                || previous.fullScreen || fullscreenState[id] || isException(previous)) return;
+            if (isMaximizedLike(previous)) {
+                previous.setMaximize(false, false);
+            }
+        });
+    }
+    if (!win) return;
+    maybeFullscreenTransition(win);
+    if (fullscreenState[win.internalId]) return;
+    if (!win.tile) return;
+    raiseTiledWindowsOnDesktop(winDesktop(win));
+}
+
+// ---------------------------------------------------------------------------
+// Maximize keeps its custom tile (feature 9a)
+// ---------------------------------------------------------------------------
+// KWin removes a window from its tile when it is maximized. To keep the slot,
+// remember the leaf's plain rect and exclude that leaf from free-slot search
+// and layout shrinking until the window is restored or the slot is explicitly
+// taken by another window.
+function onMaximizedAboutToChange(win, mode) {
+    if (!win || !win.internalId) return;
+    if (isException(win)) return;
+    const id = win.internalId;
+    pendingMaximize[id] = true;
+    if (mode === MAXIMIZE_RESTORE || !autoTilingEnabled()
+        || interactive || fullscreenState[id] || !win.tile) return;
+    const desktop = winDesktop(win);
+    if (!isCustomTile(win.tile, win.output, desktop)) return;
+    // Read the CURRENT tile before KWin forgets it. Tile-edge resizing changes
+    // its geometry without tileChanged, so the last tracked rect may be stale.
+    trackTile(win);
+    reservedSlots[id] = {
+        rect: copyRect(win.tile.absoluteGeometry),
+        outputName: win.output.name,
+        desktopId: String(desktop.id)
+    };
+}
+
+function onMaximizedChanged(win) {
+    if (!win || !win.internalId) return;
+    const id = win.internalId;
+    delete pendingMaximize[id];
+    if (isException(win)) {
+        delete reservedSlots[id];
+        delete tileLost[id];
+        return;
+    }
+    if (fullscreenState[id]) return; // fullscreen handling owns the window
+    const maximized = win.maximizeMode !== undefined
+        && win.maximizeMode !== MAXIMIZE_RESTORE;
+
+    if (maximized) {
+        if (!autoTilingEnabled()) return;
+        if (reservedSlots[id]) return;
+        // Only custom tiles are reserved. A window maximized out of a native
+        // quick tile keeps KWin's own behavior; we never put it back.
+        if (lastCustom[id] !== true) return;
+        if (win.tile) return; // some KWin versions keep the tile: nothing to do
+        const lost = tileLost[id];
+        const rec = (lost && lost.rect) || lastRect[id];
+        if (!rec) return;
+        const outName = (lost && lost.outputName) || lastOutputName[id];
+        const desktopId = (lost && lost.desktopId !== undefined)
+            ? lost.desktopId
+            : lastDesktopId[id];
+        const out = outputByName(outName);
+        const desktop = desktopById(desktopId) || winDesktop(win);
+        if (!out || !desktop) return;
+        const root = customRootFor(out, desktop);
+        const leaf = root ? findLeafByRect(root, rec) : null;
+        if (!leaf || (leaf.windows || []).length > 0) return;
+        if (reservationForLeaf(leaf, out, desktop)) return;
+        reservedSlots[id] = {
+            rect: copyRect(rec),
+            outputName: out.name,
+            desktopId: String(desktop.id)
+        };
+        delete tileLost[id];
+        return;
+    }
+
+    if (!reservedSlots[id]) {
+        delete tileLost[id];
+        return;
+    }
+    if (interactive) {
+        // The user is dragging/resizing the maximized window out of its state;
+        // do not snap it back into the reserved tile.
+        delete reservedSlots[id];
+        delete tileLost[id];
+        return;
+    }
+    const res = reservedSlots[id];
+    delete reservedSlots[id];
+    delete tileLost[id];
+    const out = outputByName(res.outputName) || win.output;
+    const desktop = desktopById(res.desktopId) || winDesktop(win);
+    const root = out ? customRootFor(out, desktop) : null;
+    const leaf = root ? findLeafByRect(root, res.rect) : null;
+    if (leaf && (leaf.windows || []).length === 0
+        && !reservationForLeaf(leaf, out, desktop)) {
+        placeInTile(win, leaf, out);
+        trackTile(win);
+    } else {
+        autoTileWindow(win, true);
+    }
+}
+
+
+// ---------------------------------------------------------------------------
 // Minimize / unminimize
 // ---------------------------------------------------------------------------
 // KWin keeps a minimized window in its tile (doMinimize() does not unmanage
@@ -1247,19 +2151,40 @@ function dynamicAutoTile(win, startDesktop) {
 // through the usual new-window pipeline so it lands in a slot again.
 function onMinimizedChanged(win) {
     if (placing || swapping || reconciling) return;
-    if (!win) return;
+    if (!win || isException(win)) return;
+
+    // Fullscreen app/game: follow it between its dedicated and origin desktops.
+    const fs = fullscreenState[win.internalId];
+    if (fs) {
+        if (fs.mode === "desktop") {
+            if (win.minimized) switchToOriginDesktop(fs);
+            else switchToOwnDesktop(fs);
+        }
+        return;
+    }
+    // A maximized window keeps its reserved slot while minimized.
+    if (reservedSlots[win.internalId]) return;
+
     if (!autoTileAllowed(win)) return; // leave non-auto-tile windows native
     if (win.minimized) {
         const output = win.output;
         const desktop = winDesktop(win);
-        if (win.tile) {
-            try {
-                win.tile = null; // unmanage from its tile, freeing the leaf
-            } catch (e) {
-                print("LonyTiles: untile on minimize failed: " + e);
+        // Treat the un-tile as our own operation, so onTileChanged does not
+        // mistake it for a maximize (which would record a lost slot).
+        const wasPlacing = placing;
+        placing = true;
+        try {
+            if (win.tile) {
+                try {
+                    win.tile = null; // unmanage from its tile, freeing the leaf
+                } catch (e) {
+                    print("LonyTiles: untile on minimize failed: " + e);
+                }
             }
+            if (output) shrinkScreen(output, desktop);
+        } finally {
+            placing = wasPlacing;
         }
-        if (output) shrinkScreen(output, desktop);
     } else {
         autoTileWindow(win);
     }
@@ -1330,6 +2255,8 @@ function tileInDirection(win, direction) {
 function moveToTileInDirection(win, direction) {
     if (!win) return;
     if (placing || swapping) return;
+    if (fullscreenState[win.internalId]) return; // managed fullscreen is not tiled
+    if (isMaximizedLike(win)) return; // let unmaximize restore the slot first
     if (!swapAllowed(win)) return;
     const target = tileInDirection(win, direction);
     if (!target) return; // no tile in that direction
@@ -1372,8 +2299,94 @@ function onTileChanged(win) {
     // tile-edge resize). Record it for the drag-finish handler.
     if (interactive && !win.tile) dragFloated = true;
     if (!reconciling) swapIfOccupied(win); // feature 3
+
+    if (!win.internalId) {
+        trackTile(win);
+        applyGap(win, true);
+        return;
+    }
+    const id = win.internalId;
+    if (win.tile) {
+        // Re-tiling a window releases its own maximized slot; tiling into a
+        // reserved leaf releases that leaf's owner (the user explicitly took
+        // the slot).
+        delete tileLost[id];
+        if (reservedSlots[id] && !pendingMaximize[id]) delete reservedSlots[id];
+        const owner = reservationForLeaf(win.tile, win.output, winDesktop(win));
+        if (owner && String(owner) !== String(id)) delete reservedSlots[owner];
+    } else if (!interactive && !placing && !swapping && !reconciling
+        && !fullscreenState[id]) {
+        // A maximize removes the window from its tile without going through a
+        // drag or any of our own operations. Remember what it lost so the
+        // maximize handler can reserve the slot -- but only for custom tiles;
+        // native quick tiles keep KWin's behavior.
+        const rec = lastRect[id];
+        if (rec && lastCustom[id] === true) {
+            tileLost[id] = {
+                rect: copyRect(rec),
+                outputName: lastOutputName[id],
+                desktopId: lastDesktopId[id]
+            };
+        }
+    }
     trackTile(win);                        // remember the new tile (geometry)
     applyGap(win, true);                   // feature 6
+}
+
+function finishDesktopMoves() {
+    Object.keys(pendingDesktopMoves).forEach(function (id) {
+        const move = pendingDesktopMoves[id];
+        delete pendingDesktopMoves[id];
+        const win = windowByInternalId(id);
+        if (!win || !autoTileAllowed(win) || win.minimized || isMaximizedLike(win)
+            || isFullscreenLike(win) || fullscreenState[id] || interactive) return;
+        if (!win.desktops || win.desktops.length !== 1) return;
+        const destination = winDesktop(win);
+        if (String(destination.id) !== move.destination || desktopIsFullscreenExclusive(destination)) return;
+        const wasPlacing = placing;
+        placing = true;
+        try {
+            if (win.tile && isCustomTile(win.tile, win.output, destination)) return;
+            if (win.tile) win.tile = null;
+            delete tileLost[id];
+            if (useDynamicTilingLayout()) ensureLayout(win.output, destination, win);
+            if (!win.tile) {
+                const root = customRootFor(win.output, destination);
+                const free = root ? freeLeafTiles(root, win.output, destination) : [];
+                const slot = free.length ? { tile: free[0], output: win.output } : findFreeTile(destination);
+                if (slot) placeInTile(win, slot.tile, slot.output);
+            }
+            trackTile(win);
+            if (useDynamicTilingLayout()) {
+                const source = desktopById(move.source);
+                const output = outputByName(move.output);
+                if (source && output) shrinkScreen(output, source);
+            }
+        } finally {
+            placing = wasPlacing;
+        }
+    });
+}
+
+function queueDesktopMove(win) {
+    if (placing || swapping || reconciling || interactive || !autoTileAllowed(win)) return;
+    if (!win.desktops || win.desktops.length !== 1 || isMaximizedLike(win)
+        || isFullscreenLike(win) || fullscreenState[win.internalId]) return;
+    const id = String(win.internalId);
+    const source = lastDesktopId[id];
+    const destination = String(winDesktop(win).id);
+    if (!source || source === destination || !lastCustom[id]) return;
+    // A deliberately floating window must remain floating. Native desktop
+    // moves can drop the tile before this signal, leaving tileLost instead.
+    if (!win.tile && !tileLost[id]) return;
+    pendingDesktopMoves[id] = { source: source, destination: destination, output: lastOutputName[id] };
+    if (!desktopMoveTimer) {
+        desktopMoveTimer = new QTimer();
+        desktopMoveTimer.singleShot = true;
+        desktopMoveTimer.interval = 0;
+        desktopMoveTimer.timeout.connect(finishDesktopMoves);
+    }
+    desktopMoveTimer.start();
 }
 
 function watch(win) {
@@ -1391,12 +2404,20 @@ function watch(win) {
             return;
         }
         applyGap(win, false);
+        maybeFullscreenTransition(win);
     });
     win.interactiveMoveResizeStarted.connect(function () {
         interactive = true; // a manual move is in progress: suppress auto-tiling
         dragSrcOutputName = win.output ? win.output.name : null;
         dragStartedTiled = !!win.tile;
         dragFloated = !win.tile; // a floating window is moved freely from the start
+        if (win.internalId) {
+            if (fullscreenState[win.internalId]) {
+                fullscreenState[win.internalId].manualExit = true;
+            }
+            // Dragging/resizing a maximized window takes it out of its slot.
+            delete reservedSlots[win.internalId];
+        }
     });
     win.interactiveMoveResizeFinished.connect(function () {
         interactive = false;
@@ -1441,9 +2462,48 @@ function watch(win) {
         }
         // Non-force: re-check, but never snap a window the user just moved.
         workspace.windowList().forEach(function (other) { applyGap(other, false); });
+        maybeFullscreenTransition(win);
     });
     win.outputChanged.connect(function () { onScreenMoved(win); });
+    // KWin sets the maximize geometry before the client acks `maximizedChanged`;
+    // remember the request so the borderless-fullscreen heuristic doesn't fire
+    // in that gap. (Guard: the signal may not exist on older KWin versions.)
+    try {
+        if (win.maximizedAboutToChange && win.maximizedAboutToChange.connect) {
+            win.maximizedAboutToChange.connect(function (mode) {
+                onMaximizedAboutToChange(win, mode);
+            });
+        }
+    } catch (e) {}
+    win.desktopsChanged.connect(function () {
+        // A maximized window moved to another desktop leaves its reserved slot
+        // behind: release it and let the old desktop reflow. A fullscreen
+        // window's move is our own doing (it keeps its origin slot reserved).
+        if (!win.internalId) return;
+        if (fullscreenState[win.internalId]) return;
+        queueDesktopMove(win);
+        const res = reservedSlots[win.internalId];
+        if (!res) return;
+        const d = winDesktop(win);
+        if (d && String(d.id) !== res.desktopId) {
+            delete reservedSlots[win.internalId];
+            if (useDynamicTilingLayout()) {
+                const oldOut = outputByName(res.outputName);
+                if (oldOut) shrinkScreen(oldOut, desktopById(res.desktopId));
+            }
+        }
+    });
     win.minimizedChanged.connect(function () { onMinimizedChanged(win); });
+    win.fullScreenChanged.connect(function () { maybeFullscreenTransition(win); });
+    // noBorder uses decorationPolicyChanged as its NOTIFY signal in KWin 6.8.
+    const borderSignal = win.decorationPolicyChanged || win.noBorderChanged;
+    if (borderSignal) {
+        borderSignal.connect(function () {
+            if (win.noBorder) delete borderlessSuppressed[win.internalId];
+            maybeFullscreenTransition(win);
+        });
+    }
+    win.maximizedChanged.connect(function () { onMaximizedChanged(win); });
     applyGap(win, true); // initial gap only -- do not swap a pre-arranged layout
 }
 
@@ -1452,9 +2512,27 @@ workspace.windowList().forEach(function (win) {
 });
 workspace.windowAdded.connect(function (win) {
     try { watch(win); } catch (e) { print("LonyTiles: watch failed: " + e); }
+    // Fullscreen handling comes first: a game must not be auto-tiled and then
+    // have to be untied again.
+    try { maybeFullscreenTransition(win); } catch (e) { print("LonyTiles: fullscreen check failed: " + e); }
+    if (win && fullscreenState[win.internalId]) return;
     try { autoTileWindow(win); } catch (e) { print("LonyTiles: auto-tile failed: " + e); }
 });
 workspace.windowRemoved.connect(function (win) {
+    const fs = (win && win.internalId) ? fullscreenState[win.internalId] : null;
+    // Drop every plain record for this window BEFORE shrinking the layout, so a
+    // maximized window's now-empty reserved leaf is not protected from removal.
+    if (win && win.internalId) {
+        delete lastRect[win.internalId];
+        delete lastOutputName[win.internalId];
+        delete lastDesktopId[win.internalId];
+        delete lastCustom[win.internalId];
+        delete tileLost[win.internalId];
+        delete reservedSlots[win.internalId];
+        delete fullscreenState[win.internalId];
+        delete borderlessSuppressed[win.internalId];
+        delete pendingMaximize[win.internalId];
+    }
     try {
         if (useDynamicTilingLayout()) {
             // A closing window may still be listed on its leaf (KWin's own
@@ -1473,10 +2551,18 @@ workspace.windowRemoved.connect(function (win) {
     } catch (e) {
         print("LonyTiles: remove handling failed: " + e);
     }
-    if (win && win.internalId) {
-        delete lastRect[win.internalId];
-        delete lastOutputName[win.internalId];
-        delete lastDesktopId[win.internalId];
+    // A dedicated fullscreen desktop is removed when its window closes, even if
+    // the option was switched off meanwhile.
+    if (fs && fs.mode === "desktop") {
+        const own = desktopById(fs.ownDesktopId);
+        const first = (workspace.desktops || [])[0];
+        if (own && own !== first && windowCountOnDesktopExcluding(own, win) === 0) {
+            if (workspace.currentDesktop === own) {
+                const origin = desktopById(fs.originDesktopId) || first;
+                if (origin && origin !== own) switchToDesktop(origin);
+            }
+            try { workspace.removeDesktop(own); } catch (e) {}
+        }
     }
     maybeDeleteEmptyDesktop(win);
 });
@@ -1486,18 +2572,35 @@ workspace.windowRemoved.connect(function (win) {
 // never abort the rest of the script (the shortcuts are registered below).
 let dynamicLayoutOn = useDynamicTilingLayout();
 let autoTilingOn = autoTilingEnabled();
+let inheritanceOn = layoutInheritanceEnabled();
+refreshLayoutInheritance(true);
+if (workspace.desktopsChanged) {
+    workspace.desktopsChanged.connect(function () {
+        try { refreshLayoutInheritance(false); }
+        catch (e) { print("LonyTiles: layout inheritance failed: " + e); }
+    });
+}
 try {
-    if (autoTilingOn) autoTileExisting();
+    if (autoTilingOn) {
+        handleExistingFullscreen();
+        autoTileExisting();
+    }
     if (dynamicLayoutOn) normalizeAll();
 } catch (e) {
     print("LonyTiles: initial tiling failed: " + e);
 }
 options.configChanged.connect(function () {
+    const nowInheritance = layoutInheritanceEnabled();
+    if (nowInheritance && !inheritanceOn) refreshLayoutInheritance(true);
+    inheritanceOn = nowInheritance;
     regapAll();
     const nowAuto = autoTilingEnabled();
     const nowOn = useDynamicTilingLayout();
     try {
-        if (nowAuto && !autoTilingOn) autoTileExisting();
+        if (nowAuto && !autoTilingOn) {
+            handleExistingFullscreen();
+            autoTileExisting();
+        }
         if (nowOn && !dynamicLayoutOn) {
             // A window that was floating before dynamic tiling was switched on
             // should join the layout too, not just the already-tiled ones.
@@ -1510,7 +2613,10 @@ options.configChanged.connect(function () {
     autoTilingOn = nowAuto;
     dynamicLayoutOn = nowOn;
 });
-workspace.screensChanged.connect(function () { clearTracking(); regapAll(); });
+workspace.windowActivated.connect(function (win) {
+    try { onWindowActivated(win); } catch (e) { print("LonyTiles: activation handling failed: " + e); }
+});
+workspace.screensChanged.connect(function () { clearTracking(); refreshLayoutInheritance(true); regapAll(); });
 workspace.virtualScreenGeometryChanged.connect(function () {
     clearTracking();
     regapAll();
