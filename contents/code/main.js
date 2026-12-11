@@ -148,11 +148,15 @@ function desktopFileId(value) {
 }
 
 function isException(win) {
-    const list = exceptionList();
-    if (!list.length) return false;
     const cls = String(win.resourceClass || "").toLowerCase();
     const instance = String(win.resourceName || "").toLowerCase();
     const dfn = desktopFileId(win.desktopFileName);
+    // KDE's polkit agent reports a normal, non-transient window on Wayland.
+    // Keep authentication prompts floating even when user exceptions are empty.
+    const authenticationAgent = "org.kde.polkit-kde-authentication-agent-1";
+    if (cls === authenticationAgent || instance === authenticationAgent
+        || dfn === authenticationAgent) return true;
+    const list = exceptionList();
     for (let i = 0; i < list.length; i++) {
         const entry = list[i];
         // Absolute .desktop paths are applications, never regex rules.

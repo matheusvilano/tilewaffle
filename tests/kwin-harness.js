@@ -1584,5 +1584,55 @@ for (const [encoded, title] of [
   }
 }
 
+for (const dynamic of [false, true]) {
+  for (const full of [false, true]) {
+    for (const existing of [false, true]) {
+      const env = makeEnv({ autoTiling: true, autoCreateVirtualDesktops: true,
+        useDynamicTilingLayout: dynamic, exceptions: [] });
+      const out = env.makeOutput("A", 0, 0, 1920, 1080);
+      const originalDesktop = env.currentDesktop;
+      const root = env.workspace.rootTile(out, originalDesktop);
+      root.split(1);
+      root.tiles.forEach(tile => tile.split(2));
+      if (full) {
+        const leaves = root.tiles.flatMap(tile => tile.tiles);
+        leaves.forEach(tile => { env.makeWindow({ output: out }).tile = tile; });
+      }
+      if (!existing) env.run(source);
+      // Observed live: KDE's polkit prompt is normal, non-transient and non-modal.
+      const prompt = env.makeWindow({ output: out });
+      prompt.resourceClass = "org.kde.polkit-kde-authentication-agent-1";
+      prompt.desktopFileName = prompt.resourceClass;
+      const geometry = JSON.stringify(prompt.frameGeometry);
+      if (existing) env.run(source);
+      else env.fireAdded(prompt);
+      env.fireActivated(prompt);
+      check(`authentication prompt stays floating dynamic=${dynamic} full=${full} existing=${existing}`,
+        !prompt.tile && prompt.desktops[0] === originalDesktop
+        && env.currentDesktop === originalDesktop && env.desktops.length === 1
+        && JSON.stringify(prompt.frameGeometry) === geometry);
+    }
+  }
+}
+{
+  const env = makeEnv({ autoTiling: true, exceptions: [] });
+  const out = env.makeOutput("A", 0, 0, 1920, 1080);
+  const root = env.workspace.rootTile(out, env.currentDesktop);
+  root.split(1);
+  env.run(source);
+  const prompt = env.makeWindow({ output: out });
+  prompt.desktopFileName = "/usr/share/applications/org.kde.polkit-kde-authentication-agent-1.desktop";
+  env.fireAdded(prompt);
+  check("authentication agent desktop-file identity is excluded with an empty exception list", !prompt.tile);
+  prompt.tile = root.tiles[0];
+  env.sandbox.moveToTileInDirection(prompt, "Right");
+  check("authentication exclusion preserves explicit tile moves", prompt.tile === root.tiles[1]);
+  const ordinary = env.makeWindow({ output: out });
+  ordinary.resourceClass = "org.kde.polkit-kde-authentication-agent-1-example";
+  ordinary.caption = "Password required";
+  env.fireAdded(ordinary);
+  check("authentication exclusion does not match substrings or password titles", !!ordinary.tile);
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exitCode = fail === 0 ? 0 : 1;
