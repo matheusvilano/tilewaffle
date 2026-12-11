@@ -56,6 +56,8 @@ Open **KWin Scripts → Tilewaffle → Configure**.
 
 **Auto-Tiling** and **Layout Inheritance** default to on; **Dynamic Layout**, **Virtual Desktops**, and **Force Padding** default to off. Dynamic Layout and Virtual Desktops require Auto-Tiling; Layout Inheritance works independently. Disabling Auto-Tiling stops automatic placement and maximize/fullscreen handling, but explicit swaps still work.
 
+Changes apply immediately after **Apply** or **OK**; no restart is needed.
+
 ### Exceptions
 
 Enter an application ID, `.desktop` filename/path, or title regex:
@@ -74,10 +76,6 @@ Exceptions skip auto-tiling, fullscreen desktop moves, minimize/restore handling
 ### Tiling shortcuts
 
 Under **Setup Tools**, **Set Shortcuts** previews and transfers your directional Quick Tile bindings (usually `Meta+Arrow`) to KWin's Custom Quick Tile actions. Regular Quick Tile ignores the custom layout; Custom Quick Tile follows it. Existing Custom bindings are preserved. **Unset Shortcuts** restores the previous bindings unless they have since been edited. These global shortcut changes apply immediately and persist even when Tilewaffle is disabled.
-
-### Apply changes
-
-Save with **Apply** or **OK**, then disable/re-enable Tilewaffle or restart the session.
 
 ## Useful Default KDE Shortcuts
 
