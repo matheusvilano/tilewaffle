@@ -501,6 +501,14 @@ function outputByName(name) {
     return null;
 }
 
+// Outputs compare by name: KWin may hand out equal wrappers for the same
+// screen, and a missing output never matches a real one.
+function sameOutput(a, b) {
+    const an = a && a.name ? a.name : null;
+    const bn = b && b.name ? b.name : null;
+    return !!an && an === bn;
+}
+
 function winDesktop(win) {
     return (win && win.desktops && win.desktops.length > 0)
         ? win.desktops[0]
@@ -720,17 +728,24 @@ function isFullscreenLike(win) {
     return windowCoversOutput(win);
 }
 
-// A managed fullscreen window that floats on `desktop` (Virtual Desktops off).
-function hasFloatingFullscreenOn(desktop) {
-    if (!desktop) return false;
+// A fullscreen window Tilewaffle leaves floating where it is (Virtual Desktops
+// off, or more than one output). Exceptions never take part.
+function isFloatingFullscreen(w) {
+    if (!w || w.minimized || isException(w)) return false;
+    const st = fullscreenState[w.internalId];
+    if (st && st.mode === "desktop") return false;
+    // Mode switches may briefly precede our bookkeeping signals. Visibility
+    // follows the live window, not only the entry/exit registry.
+    return (st && st.mode === "float")
+        || (autoTilingEnabled() && isFullscreenLike(w));
+}
+
+// A managed fullscreen window that floats on `desktop` and covers `output`.
+function hasFloatingFullscreenOn(desktop, output) {
+    if (!desktop || !output) return false;
     return workspace.windowList().some(function (w) {
-        if (!w || w.minimized || isException(w) || !sameDesktopAs(w, desktop.id)) return false;
-        const st = fullscreenState[w.internalId];
-        if (st && st.mode === "desktop") return false;
-        // Mode switches may briefly precede our bookkeeping signals. Visibility
-        // follows the live window, not only the entry/exit registry.
-        return (st && st.mode === "float")
-            || (autoTilingEnabled() && isFullscreenLike(w));
+        if (!isFloatingFullscreen(w) || !sameDesktopAs(w, desktop.id)) return false;
+        return sameOutput(w.output, output);
     });
 }
 
@@ -2087,18 +2102,36 @@ function applyPersistentFloatersToAll() {
     for (let i = 0; i < wins.length; i++) applyPersistentFloaters(wins[i]);
 }
 
-// Raise every tiled window on `desktop` above an inactive floating fullscreen
-// window, so Alt+Tab (or focusing one tile) reveals the whole layout.
-function raiseTiledWindowsOnDesktop(desktop) {
-    if (!desktop || !hasFloatingFullscreenOn(desktop)) return;
-    if (typeof workspace.raiseWindow !== "function") return;
+// Raise the tiled windows an inactive floating fullscreen window still covers,
+// so Alt+Tab (or focusing one tile) reveals the whole layout. Only windows on
+// the same screen as both the fullscreen window and the focused window can be
+// covered, and only windows below the fullscreen window need the restack: every
+// raise is visible churn that unsettles compositor effects such as blur, so
+// nothing else is touched.
+function raiseTiledWindowsOnDesktop(desktop, output) {
+    if (!desktop || !output || typeof workspace.raiseWindow !== "function") return;
+    if (!hasFloatingFullscreenOn(desktop, output)) return;
     const stack = (workspace.stackingOrder || workspace.windowList() || []).slice();
     for (let i = 0; i < stack.length; i++) {
         const w = stack[i];
         if (!w || !w.tile || isException(w)) continue;
         if (!sameDesktopAs(w, desktop.id)) continue;
+        if (!sameOutput(w.output, output)) continue;
+        if (!coveredByFloatingFullscreen(stack, w, i, desktop)) continue;
         try { workspace.raiseWindow(w); } catch (e) {}
     }
+}
+
+// True when a floating fullscreen window on `win`'s screen sits above `win` in
+// `stack` (bottom-to-top). Placement only: no window object is retained.
+function coveredByFloatingFullscreen(stack, win, index, desktop) {
+    for (let i = index + 1; i < stack.length; i++) {
+        const other = stack[i];
+        if (!isFloatingFullscreen(other) || !sameDesktopAs(other, desktop.id)) continue;
+        if (!sameOutput(other.output, win.output)) continue;
+        return true;
+    }
+    return false;
 }
 
 function onWindowActivated(win) {
@@ -2118,7 +2151,7 @@ function onWindowActivated(win) {
     maybeFullscreenTransition(win);
     if (fullscreenState[win.internalId]) return;
     if (!win.tile) return;
-    raiseTiledWindowsOnDesktop(winDesktop(win));
+    raiseTiledWindowsOnDesktop(winDesktop(win), win.output);
 }
 
 // ---------------------------------------------------------------------------

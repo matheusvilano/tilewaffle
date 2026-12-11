@@ -948,11 +948,46 @@ console.log("\n== Scenario 25: focusing a tile raises the layout over a floating
   env.flushCommits();
   makeFullscreen(env, w1, out);
   env.flushCommits();
+  // An inactive fullscreen window sits in the normal layer, above the tiles.
+  env.workspace.raiseWindow(w1);
   env.raised.length = 0;
   env.fireActivated(w2);
   check("the tiled window was raised", env.raised.indexOf(w2) >= 0,
     env.raised.length + " raised");
+  check("a raise puts the focused tile above the game",
+    env.workspace.stackingOrder.indexOf(w2) > env.workspace.stackingOrder.indexOf(w1));
   check("the floating game was not raised", env.raised.indexOf(w1) < 0);
+})();
+
+console.log("\n== Scenario 25b: only the tiles a floating game covers are raised ==");
+(function () {
+  const env = makeEnv({ autoTiling: true, useDynamicTilingLayout: true,
+                        autoCreateVirtualDesktops: false, asyncTile: true });
+  const a = env.makeOutput("A", 0, 0, 1920, 1080);
+  const b = env.makeOutput("B", 1920, 0, 1080, 1920);
+  env.setActiveScreen(b);
+  env.run(source);
+  const b1 = env.makeWindow({ output: b }); env.fireAdded(b1);
+  env.setActiveScreen(a);
+  const a1 = env.makeWindow({ output: a }); env.fireAdded(a1);
+  const game = env.makeWindow({ output: a }); env.fireAdded(game);
+  env.flushCommits();
+  check("setup: one tile on each screen",
+    b1.output.name === "B" && a1.output.name === "A",
+    b1.output.name + "/" + a1.output.name);
+  makeFullscreen(env, game, a);
+  env.flushCommits();
+  env.workspace.raiseWindow(game); // the game covers screen A, nothing else
+  env.raised.length = 0;
+  env.fireActivated(b1);
+  check("a tile on another screen is never raised", env.raised.length === 0,
+    env.raised.length + " raised");
+  env.fireActivated(a1);
+  check("a tile under the game is raised", env.raised.indexOf(a1) >= 0,
+    env.raised.length + " raised");
+  check("a tile on another screen stays put",
+    env.raised.indexOf(b1) < 0);
+  check("the floating game was not raised", env.raised.indexOf(game) < 0);
 })();
 
 console.log("\n== Scenario 26: a borderless screen-sized EXCEPTED window stays untouched ==");
