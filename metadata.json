@@ -10,7 +10,7 @@
         "Icon": "view-grid",
         "Id": "tilewaffle",
         "Name": "Tilewaffle",
-        "Version": "0.2.1",
+        "Version": "0.3.0",
         "License": "GPL-3.0-or-later"
     },
     "KPackageStructure": "KWin/Script",

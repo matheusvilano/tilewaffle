@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.0
+
+### Added
+- Persistent Floaters keeps floating windows above tiled windows using KWin's Keep Above, with a settings toggle.
+
+### Changed
+- Settings apply immediately after **Apply** or **OK**; the restart note is gone.
+
+### Fixed
+- Fullscreen and screen-sized borderless windows no longer create a dedicated desktop on multi-monitor setups; they float in place so the other screens keep their windows.
+- A fullscreen window stranded on a leftover dedicated desktop returns to the first desktop on load.
+
 ## 0.2.1
 
 ### Fixed
