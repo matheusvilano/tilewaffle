@@ -109,6 +109,14 @@ function virtualDesktopsEnabled() {
     return autoCreateVirtualDesktopsEnabled();
 }
 
+// A dedicated fullscreen desktop hides every output, not just the one the
+// window fills. That is useful when the session has a single screen to spare;
+// with more than one enabled output it would blank the monitors the user is
+// still working on, so those windows float in place instead.
+function singleOutputSetup() {
+    return (workspace.screens || []).length <= 1;
+}
+
 // QJSEngine arrays are not valid QVariant defaults for KWin's readConfig.
 // Read the StringList as text and decode KConfig's escaped commas/backslashes.
 function exceptionList() {
@@ -1710,15 +1718,17 @@ function dynamicAutoTile(win, startDesktop) {
 // ---------------------------------------------------------------------------
 // Fullscreen / borderless apps and games (feature 9)
 //
-// With the Virtual Desktops option ON, a fullscreen app/game is moved to a
-// dedicated desktop (created on first use, reused if it still exists) and the
-// view follows it. That desktop is exclusive: Tilewaffle never tiles another
-// window onto it. Exiting fullscreen returns the window to its origin desktop,
-// restores the previous placement when possible, and deletes the dedicated
-// desktop if it is now empty.
+// With the Virtual Desktops option ON and a single enabled output, a fullscreen
+// app/game is moved to a dedicated desktop (created on first use, reused if it
+// still exists) and the view follows it. That desktop is exclusive: Tilewaffle
+// never tiles another window onto it. Exiting fullscreen returns the window to
+// its origin desktop, restores the previous placement when possible, and
+// deletes the dedicated desktop if it is now empty.
 //
-// With the option OFF, the window stays on the current desktop as a floating
-// fullscreen window. Its tile is freed (so the layout reflows), it is never
+// With the option OFF, or with more than one enabled output, the window stays
+// on the current desktop as a floating fullscreen window: a dedicated desktop
+// would replace every other monitor with an empty one. Its tile is freed (so
+// the layout reflows), it is never
 // auto-tiled while it is fullscreen, and focusing a tiled window raises the
 // whole tiled layout over it (the "Alt+Tab shows all tiles" behaviour).
 //
@@ -1817,6 +1827,34 @@ function enterFullscreen(win, existing) {
         if (!virtualDesktopsEnabled()) {
             state.mode = "float";
             return; // leave it floating on the origin desktop
+        }
+
+        if (!singleOutputSetup()) {
+            // A dedicated desktop hides every output, not just the one the
+            // window fills. With more than one enabled output, float in place
+            // so the other monitors keep their windows. A desktop left over
+            // from a single-screen session (or an older release) would strand
+            // the window and keep those monitors empty, so bring it back to the
+            // first desktop on load -- but never yank the view if the user is
+            // working somewhere else.
+            if (existing && originDesktop) {
+                const first = (workspace.desktops || [])[0];
+                if (first && originDesktop !== first
+                    && windowCountOnDesktopExcluding(originDesktop, win) === 0) {
+                    const wasCurrent = workspace.currentDesktop === originDesktop;
+                    try { win.desktops = [first]; } catch (e) {}
+                    state.originDesktopId = String(first.id);
+                    if (wasCurrent) switchToDesktop(first);
+                    // The desktop held only this window, so removing it restores
+                    // the pre-fullscreen desktop list instead of leaving an
+                    // orphaned empty one behind.
+                    if (windowCountOnDesktopExcluding(originDesktop, win) === 0) {
+                        try { workspace.removeDesktop(originDesktop); } catch (e) {}
+                    }
+                }
+            }
+            state.mode = "float";
+            return;
         }
 
         let own = null;

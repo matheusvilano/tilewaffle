@@ -1249,10 +1249,81 @@ for (const virtualDesktops of [false, true]) {
     check(label + "game is detached", !game.tile);
     check(label + "screen geometry survives untile",
       JSON.stringify(game.frameGeometry) === JSON.stringify(out.geometry));
-    check(label + "desktop mode honored",
-      env.workspace.desktops.length === (virtualDesktops ? 2 : 1));
+    // Two enabled outputs: a dedicated desktop would blank the other monitor,
+    // so even with Virtual Desktops on the window floats where it is.
+    check(label + "multi-monitor setup creates no desktop",
+      env.workspace.desktops.length === 1,
+      env.workspace.desktops.length + " desktops");
     check(label + "other window remains tiled", !!other.tile);
   }
+}
+
+{
+  // Reported: a YouTube video going fullscreen on one monitor replaced the
+  // other monitor with a freshly created, empty desktop.
+  const env = makeEnv({ autoTiling: true, useDynamicTilingLayout: true,
+    autoCreateVirtualDesktops: true, asyncTile: true });
+  const a = env.makeOutput("A", 0, 0, 1920, 1080);
+  const b = env.makeOutput("B", 1920, 0, 1920, 1080);
+  env.setActiveScreen(a);
+  env.run(source);
+  const w1 = env.makeWindow({ output: a }); env.fireAdded(w1);
+  const w2 = env.makeWindow({ output: b }); env.fireAdded(w2);
+  env.flushCommits();
+  const origin = env.currentDesktop;
+  w2.resourceClass = "firefox";
+
+  makeFullscreen(env, w2, b);
+  env.flushCommits();
+  check("multi-monitor fullscreen creates no desktop",
+    env.workspace.desktops.length === 1, env.workspace.desktops.length + " desktops");
+  check("the view stays on the working desktop", env.currentDesktop === origin);
+  check("the fullscreen window stays on that desktop", w2.desktops[0] === origin);
+  check("its tile was freed so the layout reflows", !w2.tile);
+  check("the other monitor keeps its tiled window",
+    w1.desktops[0] === origin && !!w1.tile);
+
+  makeWindowed(env, w2);
+  env.flushCommits();
+  check("exiting fullscreen tiles it again on the multi-monitor setup", !!w2.tile);
+  check("still no extra desktop after exit", env.workspace.desktops.length === 1);
+}
+
+{
+  // A desktop left over from a single-screen session (or an older release)
+  // must not strand the window with the other monitors showing empties.
+  const env = makeEnv({ autoTiling: true, useDynamicTilingLayout: true,
+    autoCreateVirtualDesktops: true });
+  const a = env.makeOutput("A", 0, 0, 1920, 1080);
+  env.makeOutput("B", 1920, 0, 1920, 1080);
+  const first = env.workspace.desktops[0];
+  const leftover = env.workspace.createDesktop(1, "");
+  env.setActiveScreen(a);
+  const game = env.makeWindow({ output: a, desktop: leftover, fullScreen: true });
+  game.frameGeometry = { x: 0, y: 0, width: 1920, height: 1080 };
+  env.workspace.currentDesktop = leftover;
+  env.run(source);
+  check("multi-monitor load returns an isolated fullscreen window to the first desktop",
+    game.desktops[0] === first, "on " + (game.desktops[0] && game.desktops[0].id));
+  check("the view follows it back", env.currentDesktop === first);
+  check("the leftover desktop was removed",
+    env.workspace.desktops.length === 1, env.workspace.desktops.length + " desktops");
+}
+
+{
+  // Single output keeps the existing dedicated-desktop behaviour.
+  const env = makeEnv({ autoTiling: true, useDynamicTilingLayout: true,
+    autoCreateVirtualDesktops: true, asyncTile: true });
+  const out = env.makeOutput("A", 0, 0, 1920, 1080);
+  env.setActiveScreen(out);
+  env.run(source);
+  const w = env.makeWindow({ output: out }); env.fireAdded(w);
+  env.flushCommits();
+  makeFullscreen(env, w, out);
+  env.flushCommits();
+  check("single output still gets a dedicated desktop",
+    env.workspace.desktops.length === 2, env.workspace.desktops.length + " desktops");
+  check("the view followed it", env.currentDesktop === w.desktops[0]);
 }
 
 {
