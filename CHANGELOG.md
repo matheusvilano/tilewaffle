@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
 ### Fixed
 - Focusing a tile only raises the tiles a floating fullscreen window actually covers on that screen. Windows elsewhere are no longer restacked on every focus change, which stops needless repaint churn that could leave stale or see-through content behind compositor effects such as Blur.
