@@ -129,6 +129,29 @@ int main(int argc, char **argv) {
     input->setCursorPosition(0);
     QTest::keyClick(input, Qt::Key_Delete);
     ok = ok && input->text() == "bc" && list->items() == remaining;
+    // Both hover targets must resolve to the list's KConfig-managed help.
+    class TooltipEvents : public QObject {
+    public:
+        int count = 0;
+        bool eventFilter(QObject *, QEvent *event) override {
+            if (event->type() == QEvent::ToolTip) ++count;
+            return false;
+        }
+    } tooltipEvents;
+    list->installEventFilter(&tooltipEvents);
+    QString exceptionTooltip;
+    for (QWidget *target : {view->viewport(), static_cast<QWidget *>(input)}) {
+        QToolTip::hideText();
+        const int previousEvents = tooltipEvents.count;
+        const QPoint point(8, 8);
+        QHelpEvent hover(QEvent::ToolTip, point, target->mapToGlobal(point));
+        QApplication::sendEvent(target, &hover);
+        ok = ok && tooltipEvents.count == previousEvents + 1;
+        ok = ok && QToolTip::isVisible() && !QToolTip::text().isEmpty();
+        if (exceptionTooltip.isEmpty()) exceptionTooltip = QToolTip::text();
+        else ok = ok && QToolTip::text() == exceptionTooltip;
+    }
+    ok = ok && !list->whatsThis().isEmpty();
     for (auto box : form->findChildren<QCheckBox *>()) {
         // Both the indicator and label resolve to the checkbox's tooltip.
         for (const QPoint point : {QPoint(8, box->height()/2), QPoint(40, box->height()/2)}) {

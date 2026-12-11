@@ -77,7 +77,7 @@ void setupExceptionsEditor(KEditListWidget *list)
     input->setObjectName("exceptionInput");
     input->setAccessibleName(QObject::tr("Application or window-title pattern"));
     input->setPlaceholderText(QObject::tr("Application ID, .desktop path, or /pattern/"));
-    input->setToolTip(list->toolTip());
+    // Inherit the list's tooltip, including KConfig's extended help (Shift).
     auto browse = new QPushButton(QIcon::fromTheme("folder-open"), QString(), editor);
     browse->setObjectName("exceptionBrowse");
     browse->setAccessibleName(QObject::tr("Browse applications"));
