@@ -152,6 +152,7 @@ int main(int argc, char **argv) {
         else ok = ok && QToolTip::text() == exceptionTooltip;
     }
     ok = ok && !list->whatsThis().isEmpty();
+    ok = ok && form->findChild<QCheckBox *>("kcfg_persistentFloaters");
     auto shortcutSetup = form->findChild<QPushButton *>("customTilingShortcuts");
     auto shortcutUndo = form->findChild<QPushButton *>("undoTilingShortcuts");
     ok = ok && shortcutSetup && shortcutUndo && shortcutSetup->isEnabled()

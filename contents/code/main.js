@@ -59,6 +59,7 @@ const fullscreenState = {};   // window internalId -> { mode, ownDesktopId, ... 
 const reservedSlots = {};     // window internalId -> { rect, outputName, desktopId }
 const borderlessSuppressed = {}; // window internalId -> true until it stops filling
 const pendingMaximize = {};   // window internalId -> maximize requested, ack not yet
+const floaterKeepAbove = {};  // window internalId -> true when Tilewaffle set keepAbove
 let handlingFullscreen = false;
 
 // KWin's MaximizeMode enum is NOT exported to plain-JS KWin scripts (the global
@@ -115,6 +116,12 @@ function virtualDesktopsEnabled() {
 // still working on, so those windows float in place instead.
 function singleOutputSetup() {
     return (workspace.screens || []).length <= 1;
+}
+
+// When on, ordinary floating windows stay above the tiled windows through
+// KWin's own Keep Above state. Only the flag Tilewaffle sets is cleared later.
+function persistentFloatersEnabled() {
+    return readBool("persistentFloaters", false);
 }
 
 // QJSEngine arrays are not valid QVariant defaults for KWin's readConfig.
@@ -1982,6 +1989,7 @@ function leaveFullscreen(win) {
     } finally {
         placing = wasPlacing;
     }
+    applyPersistentFloaters(win);
 }
 
 // The single entry point for fullscreen transitions. Idempotent and guarded
@@ -2050,6 +2058,33 @@ function handleExistingFullscreen() {
     } finally {
         placing = wasPlacing;
     }
+}
+
+// Keep a floating window above the tiles with KWin's own "Keep Above" state.
+// Only the flag Tilewaffle set is cleared again, so a Keep Above the user chose
+// themselves survives tiling and disabling the option.
+function applyPersistentFloaters(win) {
+    if (!win || !win.internalId) return;
+    const id = win.internalId;
+    const shouldKeep = persistentFloatersEnabled()
+        && !win.tile && !win.minimized && swapAllowed(win)
+        && !fullscreenState[id] && !isFullscreenLike(win);
+    if (shouldKeep) {
+        if (win.keepAbove !== true) {
+            try {
+                win.keepAbove = true;
+                floaterKeepAbove[id] = true;
+            } catch (e) {}
+        }
+    } else if (floaterKeepAbove[id]) {
+        try { win.keepAbove = false; } catch (e) {}
+        delete floaterKeepAbove[id];
+    }
+}
+
+function applyPersistentFloatersToAll() {
+    const wins = workspace.windowList() || [];
+    for (let i = 0; i < wins.length; i++) applyPersistentFloaters(wins[i]);
 }
 
 // Raise every tiled window on `desktop` above an inactive floating fullscreen
@@ -2230,6 +2265,7 @@ function onMinimizedChanged(win) {
     } else {
         autoTileWindow(win);
     }
+    applyPersistentFloaters(win);
 }
 
 // ---------------------------------------------------------------------------
@@ -2373,6 +2409,7 @@ function onTileChanged(win) {
     }
     trackTile(win);                        // remember the new tile (geometry)
     applyGap(win, true);                   // feature 6
+    if (!interactive) applyPersistentFloaters(win);
 }
 
 function finishDesktopMoves() {
@@ -2505,6 +2542,9 @@ function watch(win) {
         // Non-force: re-check, but never snap a window the user just moved.
         workspace.windowList().forEach(function (other) { applyGap(other, false); });
         maybeFullscreenTransition(win);
+        // The drop may have tiled this window or made it float: apply the
+        // matching Keep Above state once the user has let go.
+        applyPersistentFloaters(win);
     });
     win.outputChanged.connect(function () { onScreenMoved(win); });
     // KWin sets the maximize geometry before the client acks `maximizedChanged`;
@@ -2559,6 +2599,8 @@ workspace.windowAdded.connect(function (win) {
     try { maybeFullscreenTransition(win); } catch (e) { print("Tilewaffle: fullscreen check failed: " + e); }
     if (win && fullscreenState[win.internalId]) return;
     try { autoTileWindow(win); } catch (e) { print("Tilewaffle: auto-tile failed: " + e); }
+    // Tiled windows lose the flag; floating ones get it immediately.
+    applyPersistentFloaters(win);
 });
 workspace.windowRemoved.connect(function (win) {
     const fs = (win && win.internalId) ? fullscreenState[win.internalId] : null;
@@ -2574,6 +2616,7 @@ workspace.windowRemoved.connect(function (win) {
         delete fullscreenState[win.internalId];
         delete borderlessSuppressed[win.internalId];
         delete pendingMaximize[win.internalId];
+        delete floaterKeepAbove[win.internalId];
     }
     try {
         if (useDynamicTilingLayout()) {
@@ -2631,6 +2674,11 @@ try {
 } catch (e) {
     print("Tilewaffle: initial tiling failed: " + e);
 }
+try {
+    applyPersistentFloatersToAll();
+} catch (e) {
+    print("Tilewaffle: floater setup failed: " + e);
+}
 options.configChanged.connect(function () {
     const nowInheritance = layoutInheritanceEnabled();
     if (nowInheritance && !inheritanceOn) refreshLayoutInheritance(true);
@@ -2654,6 +2702,10 @@ options.configChanged.connect(function () {
     }
     autoTilingOn = nowAuto;
     dynamicLayoutOn = nowOn;
+    // Apply immediately: turning it on keeps existing floaters above the
+    // tiles, turning it off clears only the flags Tilewaffle set.
+    try { applyPersistentFloatersToAll(); }
+    catch (e) { print("Tilewaffle: floater setup failed: " + e); }
 });
 workspace.windowActivated.connect(function (win) {
     try { onWindowActivated(win); } catch (e) { print("Tilewaffle: activation handling failed: " + e); }

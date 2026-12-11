@@ -39,6 +39,12 @@
             <whatsthis>Share each monitor's padding across desktops, initially from the first desktop. With Dynamic Layout off, new desktops also copy the first desktop's layout; existing layouts stay independent. Works independently of Auto-Tiling.</whatsthis>
             <default>true</default>
         </entry>
+        <entry name="persistentFloaters" type="Bool">
+            <label>Persistent Floaters</label>
+            <tooltip>Keep floating windows above tiled windows.</tooltip>
+            <whatsthis>Turn on KWin's Keep Above for floating windows, and turn it off when they are tiled again. A Keep Above you set yourself is left alone. Fullscreen and screen-sized borderless windows keep their existing handling. Off by default.</whatsthis>
+            <default>false</default>
+        </entry>
         <entry name="exceptions" type="StringList">
             <default>org.kde.spectacle,org.flameshot.Flameshot</default>
             <label>Exceptions</label>

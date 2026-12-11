@@ -153,6 +153,19 @@
     </widget>
    </item>
    <item>
+    <widget class="QCheckBox" name="kcfg_persistentFloaters">
+     <property name="text">
+      <string>Persistent Floaters</string>
+     </property>
+     <property name="toolTip">
+      <string>Keep floating windows above tiled windows.</string>
+     </property>
+     <property name="checked">
+      <bool>false</bool>
+     </property>
+    </widget>
+   </item>
+   <item>
     <spacer name="exceptionsSpacing">
      <property name="orientation"><enum>Qt::Vertical</enum></property>
      <property name="sizeType"><enum>QSizePolicy::Fixed</enum></property>

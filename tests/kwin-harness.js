@@ -241,7 +241,7 @@ function makeEnv(config) {
       normalWindow: true, transient: false, specialWindow: false, popupWindow: false,
       managed: true, minimized: false, resourceClass: "app", desktopFileName: "app.desktop",
       fullScreen: !!opts.fullScreen, fullScreenable: true,
-      noBorder: opts.noBorder === true,
+      noBorder: opts.noBorder === true, keepAbove: !!opts.keepAbove,
       maximizeMode: opts.maximizeMode || 0,
       desktops: [d], output: out, width: opts.width || 800, height: opts.height || 600,
       frameGeometry: { x: out.geometry.x + 100, y: out.geometry.y + 100, width: opts.width || 800, height: opts.height || 600 },
@@ -1422,6 +1422,125 @@ for (const implicit of [false, true]) {
     stack.indexOf(a) > stack.indexOf(game) && stack.indexOf(b) > stack.indexOf(game));
   check("mode switch stays floating", !game.tile);
 }
+
+console.log("\n== Scenario 46: Persistent Floaters sets Keep Above on floating windows ==");
+(function () {
+  function makeStack(enabled) {
+    const env = makeEnv({ autoTiling: true, useDynamicTilingLayout: false,
+                          persistentFloaters: enabled });
+    const out = env.makeOutput("A", 0, 0, 1920, 1080);
+    env.setActiveScreen(out);
+    env.run(source);
+    const t1 = env.makeWindow({ output: out }); env.fireAdded(t1);
+    const floater = env.makeWindow({ output: out }); env.fireAdded(floater);
+    // Add a second leaf only after the floater exists, so the floater really
+    // floats while the next window tiles into the new leaf.
+    env.workspace.rootTile(out, env.currentDesktop).split(1);
+    const t2 = env.makeWindow({ output: out }); env.fireAdded(t2);
+    env.flushCommits();
+    return { env, out, t1, floater, t2 };
+  }
+
+  const off = makeStack(false);
+  check("disabled: a floating window is not kept above", off.floater.keepAbove === false);
+  check("disabled: tiled windows are not kept above",
+    off.t1.keepAbove === false && off.t2.keepAbove === false);
+
+  const on = makeStack(true);
+  check("enabled: a new floating window is kept above", on.floater.keepAbove === true);
+  check("enabled: tiled windows are not kept above",
+    on.t1.keepAbove === false && on.t2.keepAbove === false);
+
+  // Keep Above does the stacking on its own, so activation changes nothing.
+  on.env.workspace.raiseWindow(on.t2);
+  on.env.fireActivated(on.t2);
+  check("enabled: activating a tile leaves the floater kept above",
+    on.floater.keepAbove === true);
+
+  // Dragging a tiled window out makes it float.
+  on.env.fireDragStart(on.t1);
+  on.env.kwinFloat(on.t1);
+  on.env.fireDragEnd(on.t1);
+  check("enabled: a window dragged out is kept above",
+    !on.t1.tile && on.t1.keepAbove === true);
+
+  // Dropping it back into a tile clears the flag Tilewaffle set.
+  on.env.kwinDrop(on.t1, on.t2.tile);
+  on.env.flushCommits();
+  check("enabled: tiling the window again clears its flag",
+    !!on.t1.tile && on.t1.keepAbove === false);
+})();
+
+(function () {
+  // A fullscreen window is floating internally but keeps its own rule.
+  const env = makeEnv({ autoTiling: true, useDynamicTilingLayout: false,
+                        persistentFloaters: true });
+  const out = env.makeOutput("A", 0, 0, 1920, 1080);
+  env.workspace.rootTile(out, env.currentDesktop).split(1);
+  env.run(source);
+  const a = env.makeWindow({ output: out }); env.fireAdded(a);
+  const b = env.makeWindow({ output: out }); env.fireAdded(b);
+  const game = env.makeWindow({ output: out, fullScreen: true, noBorder: true });
+  game.frameGeometry = { ...out.geometry };
+  env.fireAdded(game);
+  check("fullscreen windows do not get the flag",
+    game.keepAbove === false && a.keepAbove === false && b.keepAbove === false);
+})();
+
+(function () {
+  // Exceptions are exempt from automatic tiling, not from this setting.
+  const env = makeEnv({ autoTiling: true, useDynamicTilingLayout: false,
+                        persistentFloaters: true, exceptions: ["org.kde.spectacle"] });
+  const out = env.makeOutput("A", 0, 0, 1920, 1080);
+  env.run(source);
+  const tile = env.makeWindow({ output: out }); env.fireAdded(tile);
+  const overlay = env.makeWindow({ output: out });
+  overlay.resourceClass = "org.kde.spectacle";
+  overlay.desktopFileName = "org.kde.spectacle";
+  env.fireAdded(overlay);
+  check("a floating exception is kept above", overlay.keepAbove === true && !overlay.tile);
+  check("the tiled window beside it is not", tile.keepAbove === false);
+})();
+
+(function () {
+  // Apply toggles the flag immediately, and only clears what Tilewaffle set.
+  const config = { autoTiling: true, useDynamicTilingLayout: false };
+  const env = makeEnv(config);
+  const out = env.makeOutput("A", 0, 0, 1920, 1080);
+  env.run(source);
+  const t1 = env.makeWindow({ output: out }); env.fireAdded(t1);
+  const floater = env.makeWindow({ output: out }); env.fireAdded(floater);
+  env.workspace.rootTile(out, env.currentDesktop).split(1);
+  const t2 = env.makeWindow({ output: out }); env.fireAdded(t2);
+  env.flushCommits();
+  check("live enable: the floater starts without the flag",
+    floater.keepAbove === false);
+  config.persistentFloaters = true;
+  env.emit("configChanged");
+  check("live enable: Apply sets the flag at once", floater.keepAbove === true);
+  config.persistentFloaters = false;
+  env.emit("configChanged");
+  check("live disable: Apply clears the flag it set", floater.keepAbove === false);
+  check("live disable: tiled windows are untouched",
+    t1.keepAbove === false && t2.keepAbove === false);
+})();
+
+(function () {
+  // A Keep Above the user set themselves is not Tilewaffle's to clear.
+  const config = { autoTiling: true, useDynamicTilingLayout: false };
+  const env = makeEnv(config);
+  const out = env.makeOutput("A", 0, 0, 1920, 1080);
+  env.run(source);
+  const tile = env.makeWindow({ output: out }); env.fireAdded(tile);
+  const manual = env.makeWindow({ output: out, keepAbove: true });
+  env.fireAdded(manual); // no free leaf: it stays floating
+  config.persistentFloaters = true;
+  env.emit("configChanged");
+  config.persistentFloaters = false;
+  env.emit("configChanged");
+  check("a user's own Keep Above survives disabling the option",
+    manual.keepAbove === true && !manual.tile);
+})();
 
 for (const exception of ["Spectacle", "org.kde.spectacle", "org.kde.spectacle.desktop",
                          "/usr/share/applications/org.kde.spectacle.desktop"]) {

@@ -10,6 +10,7 @@ A KWin 6 script that extends native tiling while preserving the `Meta+T` editor,
 - **Dynamic Layout** — adjusts layouts across desktops to fit up to four windows per landscape monitor or two per portrait monitor. Preserves manual tile resizing; minimized or floated windows free their slots.
 - **Virtual Desktops** — creates a desktop only when existing desktops are full and deletes empty desktops, except the first.
 - **Maximize restoration** — reserves a custom-tiled window’s slot and restores it when unmaximized or unfocused. Native quick tiles retain KWin’s behavior.
+- **Persistent Floaters** — keeps floating windows above tiled windows on the same desktop. Off by default; fullscreen and screen-sized borderless windows keep their existing handling.
 - **Fullscreen handling** — with Virtual Desktops on and a single monitor, fullscreen and screen-sized borderless windows get a dedicated desktop. On multi-monitor setups they float in place instead, so the other screens keep their windows. With Virtual Desktops off they also float, and focusing a tile raises the whole grid. Exiting restores their placement; minimizing/restoring follows them between origin and dedicated desktops.
 - **Layout Inheritance** — shares each monitor’s padding across desktops. With Dynamic Layout off, new desktops also inherit the first desktop’s layout; existing layouts stay independent.
 - **Force Padding** — applies the `Meta+T` padding to classic quick tiles (`Meta+Arrow` / drag-to-edge). Native Custom Quick Tile shortcuts already provide gaps.
@@ -54,7 +55,9 @@ CMake configures the module path automatically; no `QT_PLUGIN_PATH` change is ne
 
 Open **KWin Scripts → Tilewaffle → Configure**.
 
-**Auto-Tiling** and **Layout Inheritance** default to on; **Dynamic Layout**, **Virtual Desktops**, and **Force Padding** default to off. Dynamic Layout and Virtual Desktops require Auto-Tiling; Layout Inheritance works independently. Disabling Auto-Tiling stops automatic placement and maximize/fullscreen handling, but explicit swaps still work.
+**Auto-Tiling** and **Layout Inheritance** default to on; **Dynamic Layout**, **Virtual Desktops**, **Force Padding**, and **Persistent Floaters** default to off. Dynamic Layout and Virtual Desktops require Auto-Tiling; Layout Inheritance and Persistent Floaters work independently. Disabling Auto-Tiling stops automatic placement and maximize/fullscreen handling, but explicit swaps still work.
+
+**Persistent Floaters** turns on KWin’s **Keep Above** for ordinary floating windows and turns it off when they are tiled again. A Keep Above you set yourself is left alone. It also applies to windows listed under **Exceptions**; fullscreen and screen-sized borderless windows keep their own handling.
 
 Changes apply immediately after **Apply** or **OK**; no restart is needed.
 
