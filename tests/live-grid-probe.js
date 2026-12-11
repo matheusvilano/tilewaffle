@@ -26,7 +26,7 @@ var testOutputName = workspace.screens.slice().sort(function (a, b) {
 })();
 function testWindows() {
     return workspace.windowList().filter(function (w) {
-        return String(w.caption).indexOf("LonyTiles Live Grid ") === 0;
+        return String(w.caption).indexOf("Tilewaffle Live Grid ") === 0;
     }).sort(function (a, b) { return String(a.caption).localeCompare(String(b.caption)); });
 }
 function dump(label) {
@@ -39,7 +39,7 @@ function dump(label) {
     });
 }
 function watch(w) {
-    if (String(w.caption).indexOf("LonyTiles Live Grid ") !== 0) return;
+    if (String(w.caption).indexOf("Tilewaffle Live Grid ") !== 0) return;
     w.tileChanged.connect(function () { dump("tileChanged"); });
     w.maximizedAboutToChange.connect(function (mode) { dump("aboutToMax=" + mode); });
     w.maximizedChanged.connect(function () { dump("maxChanged"); });

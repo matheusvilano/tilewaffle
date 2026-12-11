@@ -382,7 +382,7 @@ function check(name, cond, extra) {
   else { fail++; console.log("FAIL " + name + (extra ? "  -- " + extra : "")); }
 }
 
-const source = fs.readFileSync(process.env.LONYTILES_MAIN || path.join(__dirname, "../contents/code/main.js"), "utf8");
+const source = fs.readFileSync(process.env.TILEWAFFLE_MAIN || path.join(__dirname, "../contents/code/main.js"), "utf8");
 
 // ---------------------------------------------------------------------------
 console.log("== Scenario 1: load with existing FLOATING windows (dynamic ON) ==");
@@ -421,7 +421,7 @@ console.log("\n== Scenario 2: dynamic ON, load does not throw and shortcuts regi
   let threw = null;
   try { env.run(source); } catch (e) { threw = e; }
   check("load does not throw with dynamic on", !threw, threw && threw.message);
-  check("move-to-tile shortcuts registered", !!(env.shortcuts && env.shortcuts.lonytiles_move_to_tile_right), Object.keys(env.shortcuts || {}).join(","));
+  check("move-to-tile shortcuts registered", !!(env.shortcuts && env.shortcuts.tilewaffle_move_to_tile_right), Object.keys(env.shortcuts || {}).join(","));
 })();
 
 // ---------------------------------------------------------------------------
@@ -435,7 +435,7 @@ console.log("\n== Scenario 3: dynamic ON, move-to-tile shortcut swaps ==");
   const w1 = env.makeWindow({ output: out }); env.setActiveWindow(w1); env.fireAdded(w1);
   const w2 = env.makeWindow({ output: out }); env.setActiveWindow(w2); env.fireAdded(w2);
   const before1 = w1.tile, before2 = w2.tile;
-  const goRight = env.shortcuts.lonytiles_move_to_tile_right;
+  const goRight = env.shortcuts.tilewaffle_move_to_tile_right;
   // Move the left window right onto the occupied right tile
   env.setActiveWindow(w1);
   if (goRight) goRight();
@@ -547,7 +547,7 @@ console.log("\n== Scenario 9: move-to-tile from a FLOATING window onto an occupi
   w2.tile = null;
   w2.frameGeometry = { x: target.absoluteGeometry.x + 10, y: target.absoluteGeometry.y + 10, width: 800, height: 600 };
   env.setActiveWindow(w2);
-  env.shortcuts.lonytiles_move_to_tile_right && env.shortcuts.lonytiles_move_to_tile_right();
+  env.shortcuts.tilewaffle_move_to_tile_right && env.shortcuts.tilewaffle_move_to_tile_right();
   check("floating mover got tiled", !!w2.tile, w2.tile ? "ok" : "floating");
 })();
 

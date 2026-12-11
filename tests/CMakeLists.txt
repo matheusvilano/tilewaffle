@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(LonyTilesConfigTests LANGUAGES CXX)
+project(TilewaffleConfigTests LANGUAGES CXX)
 set(QT_DEFAULT_MAJOR_VERSION 6)
 
 find_package(Qt6 REQUIRED COMPONENTS Widgets UiTools Qml Test)

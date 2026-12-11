@@ -8,14 +8,14 @@
         ],
         "Description": "Enhancements to KWin's native tiling features, including auto-tiling.",
         "Icon": "view-grid",
-        "Id": "lonytiles",
-        "Name": "LonyTiles",
+        "Id": "tilewaffle",
+        "Name": "Tilewaffle",
         "Version": "0.1.0",
         "License": "GPL-3.0-or-later"
     },
     "KPackageStructure": "KWin/Script",
     "X-Plasma-API": "javascript",
     "X-Plasma-MainScript": "code/main.js",
-    "X-KDE-ConfigModule": "kwin/effects/configs/kcm_lonytiles",
+    "X-KDE-ConfigModule": "kwin/effects/configs/kcm_tilewaffle",
     "X-Plasma-API-Minimum-Version": "6.3"
 }

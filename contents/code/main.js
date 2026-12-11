@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Matheus Vilano
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// LonyTiles
+// Tilewaffle
 //
 // A thin, additive tweak to KWin tiling. It does NOT replace native tiling --
 // the tile editor (Meta+T), Shift+drag and drag-to-float all keep working. It
@@ -81,7 +81,7 @@ function autoTilingEnabled() {
 }
 
 // When on, classic quick-tile zones are gapped by mirroring the custom root's
-// padding. When off (default), LonyTiles leaves quick tiles exactly as KWin
+// padding. When off (default), Tilewaffle leaves quick tiles exactly as KWin
 // draws them -- the native Custom Quick Tile shortcuts already give gapped
 // quick-tiling, so this is an opt-in for the classic 8-zone quick tiles.
 function forceQuickRootTilePadding() {
@@ -355,7 +355,7 @@ function refreshLayoutInheritance(initial, deferred) {
             inheritanceTimer.interval = 0;
             inheritanceTimer.timeout.connect(function () {
                 try { refreshLayoutInheritance(false, true); }
-                catch (e) { print("LonyTiles: deferred inheritance failed: " + e); }
+                catch (e) { print("Tilewaffle: deferred inheritance failed: " + e); }
             });
         }
         if (inheritanceTimer && !deferred) inheritanceTimer.start();
@@ -428,7 +428,7 @@ function placeInTile(win, tile, output) {
         }
         win.tile = tile;
     } catch (e) {
-        print("LonyTiles: placement failed: " + e);
+        print("Tilewaffle: placement failed: " + e);
     }
 }
 
@@ -553,7 +553,7 @@ function windowByInternalId(id) {
     return null;
 }
 
-// A virtual desktop dedicated to a fullscreen app/game is exclusive: LonyTiles
+// A virtual desktop dedicated to a fullscreen app/game is exclusive: Tilewaffle
 // never tiles or reshapes a layout on it.
 function desktopIsFullscreenExclusive(desktop) {
     if (!desktop) return false;
@@ -757,7 +757,7 @@ function centerWindow(win) {
             height: h
         };
     } catch (e) {
-        print("LonyTiles: center failed: " + e);
+        print("Tilewaffle: center failed: " + e);
     }
 }
 
@@ -911,13 +911,13 @@ function moveToDesktopAndTile(win, desktop, slot) {
     try {
         win.desktops = [desktop];
     } catch (e) {
-        print("LonyTiles: desktop move failed: " + e);
+        print("Tilewaffle: desktop move failed: " + e);
         return false;
     }
     try {
         workspace.currentDesktop = desktop;
     } catch (e) {
-        print("LonyTiles: desktop switch failed: " + e);
+        print("Tilewaffle: desktop switch failed: " + e);
     }
     placeInTile(win, slot.tile, slot.output);
     return true;
@@ -985,7 +985,7 @@ function autoTileWindow(win, force) {
 }
 
 // Tile the windows that are already open when the script (re)loads or when
-// auto-tiling is switched on. Without this, enabling LonyTiles only affects
+// auto-tiling is switched on. Without this, enabling Tilewaffle only affects
 // NEW windows and the desktop keeps its pre-existing floating windows.
 //
 // Deliberately conservative: each window is tiled on its OWN virtual desktop
@@ -1024,7 +1024,7 @@ function autoTileExisting() {
                     if (slot) placeInTile(w, slot.tile, slot.output);
                 }
             } catch (e) {
-                print("LonyTiles: initial tiling failed: " + e);
+                print("Tilewaffle: initial tiling failed: " + e);
             }
         }
     } finally {
@@ -1040,7 +1040,7 @@ function createDesktopAndTile(win) {
         workspace.createDesktop(before, "");
         refreshLayoutInheritance(false);
     } catch (e) {
-        print("LonyTiles: createDesktop failed: " + e);
+        print("Tilewaffle: createDesktop failed: " + e);
         return false;
     }
     const descs = workspace.desktops || [];
@@ -1090,7 +1090,7 @@ function maybeDeleteEmptyDesktop(win) {
             try {
                 workspace.removeDesktop(d);
             } catch (e) {
-                print("LonyTiles: removeDesktop failed: " + e);
+                print("Tilewaffle: removeDesktop failed: " + e);
             }
         }
     }
@@ -1459,7 +1459,7 @@ function removeEmptyLeaves(root, minLeaves, output, desktop) {
                 removed = true;
                 break;
             } catch (e) {
-                print("LonyTiles: remove empty tile failed: " + e);
+                print("Tilewaffle: remove empty tile failed: " + e);
             }
         }
         if (!removed) break;
@@ -1518,7 +1518,7 @@ function ensureLayout(output, desktop, extraWin) {
             try {
                 choice.tile.split(choice.dir);
             } catch (e) {
-                print("LonyTiles: split failed: " + e);
+                print("Tilewaffle: split failed: " + e);
                 break;
             }
         }
@@ -1560,7 +1560,7 @@ function ensureLayout(output, desktop, extraWin) {
                 try {
                     w.tile = leaf; // manage() evacuates any other tile
                 } catch (e) {
-                    print("LonyTiles: place failed: " + e);
+                    print("Tilewaffle: place failed: " + e);
                 }
             }
         }
@@ -1708,7 +1708,7 @@ function dynamicAutoTile(win, startDesktop) {
 //
 // With the Virtual Desktops option ON, a fullscreen app/game is moved to a
 // dedicated desktop (created on first use, reused if it still exists) and the
-// view follows it. That desktop is exclusive: LonyTiles never tiles another
+// view follows it. That desktop is exclusive: Tilewaffle never tiles another
 // window onto it. Exiting fullscreen returns the window to its origin desktop,
 // restores the previous placement when possible, and deletes the dedicated
 // desktop if it is now empty.
@@ -1727,7 +1727,7 @@ function createDesktopAtEnd() {
         workspace.createDesktop(before, "");
         refreshLayoutInheritance(false);
     } catch (e) {
-        print("LonyTiles: createDesktop failed: " + e);
+        print("Tilewaffle: createDesktop failed: " + e);
         return null;
     }
     const descs = workspace.desktops || [];
@@ -1805,7 +1805,7 @@ function enterFullscreen(win, existing) {
                 win.tile = null; // free the tile so the layout reflows
                 if (fullscreenRect) win.frameGeometry = fullscreenRect;
             } catch (e) {
-                print("LonyTiles: untile on fullscreen failed: " + e);
+                print("Tilewaffle: untile on fullscreen failed: " + e);
             }
             if (win.output) shrinkScreen(win.output, originDesktop);
         }
@@ -1839,7 +1839,7 @@ function enterFullscreen(win, existing) {
         try {
             win.desktops = [own];
         } catch (e) {
-            print("LonyTiles: fullscreen desktop move failed: " + e);
+            print("Tilewaffle: fullscreen desktop move failed: " + e);
             state.mode = "float";
             state.ownDesktopId = null;
             return;
@@ -2178,7 +2178,7 @@ function onMinimizedChanged(win) {
                 try {
                     win.tile = null; // unmanage from its tile, freeing the leaf
                 } catch (e) {
-                    print("LonyTiles: untile on minimize failed: " + e);
+                    print("Tilewaffle: untile on minimize failed: " + e);
                 }
             }
             if (output) shrinkScreen(output, desktop);
@@ -2448,7 +2448,7 @@ function watch(win) {
         try {
             swapOnDrop(win, dragStartedTiled, dragSrcOutputName);
         } catch (e) {
-            print("LonyTiles: drop swap failed: " + e);
+            print("Tilewaffle: drop swap failed: " + e);
         }
 
         if (wasMove && useDynamicTilingLayout()) {
@@ -2508,15 +2508,15 @@ function watch(win) {
 }
 
 workspace.windowList().forEach(function (win) {
-    try { watch(win); } catch (e) { print("LonyTiles: watch failed: " + e); }
+    try { watch(win); } catch (e) { print("Tilewaffle: watch failed: " + e); }
 });
 workspace.windowAdded.connect(function (win) {
-    try { watch(win); } catch (e) { print("LonyTiles: watch failed: " + e); }
+    try { watch(win); } catch (e) { print("Tilewaffle: watch failed: " + e); }
     // Fullscreen handling comes first: a game must not be auto-tiled and then
     // have to be untied again.
-    try { maybeFullscreenTransition(win); } catch (e) { print("LonyTiles: fullscreen check failed: " + e); }
+    try { maybeFullscreenTransition(win); } catch (e) { print("Tilewaffle: fullscreen check failed: " + e); }
     if (win && fullscreenState[win.internalId]) return;
-    try { autoTileWindow(win); } catch (e) { print("LonyTiles: auto-tile failed: " + e); }
+    try { autoTileWindow(win); } catch (e) { print("Tilewaffle: auto-tile failed: " + e); }
 });
 workspace.windowRemoved.connect(function (win) {
     const fs = (win && win.internalId) ? fullscreenState[win.internalId] : null;
@@ -2549,7 +2549,7 @@ workspace.windowRemoved.connect(function (win) {
             }
         }
     } catch (e) {
-        print("LonyTiles: remove handling failed: " + e);
+        print("Tilewaffle: remove handling failed: " + e);
     }
     // A dedicated fullscreen desktop is removed when its window closes, even if
     // the option was switched off meanwhile.
@@ -2577,7 +2577,7 @@ refreshLayoutInheritance(true);
 if (workspace.desktopsChanged) {
     workspace.desktopsChanged.connect(function () {
         try { refreshLayoutInheritance(false); }
-        catch (e) { print("LonyTiles: layout inheritance failed: " + e); }
+        catch (e) { print("Tilewaffle: layout inheritance failed: " + e); }
     });
 }
 try {
@@ -2587,7 +2587,7 @@ try {
     }
     if (dynamicLayoutOn) normalizeAll();
 } catch (e) {
-    print("LonyTiles: initial tiling failed: " + e);
+    print("Tilewaffle: initial tiling failed: " + e);
 }
 options.configChanged.connect(function () {
     const nowInheritance = layoutInheritanceEnabled();
@@ -2608,13 +2608,13 @@ options.configChanged.connect(function () {
             normalizeAll();
         }
     } catch (e) {
-        print("LonyTiles: config tiling failed: " + e);
+        print("Tilewaffle: config tiling failed: " + e);
     }
     autoTilingOn = nowAuto;
     dynamicLayoutOn = nowOn;
 });
 workspace.windowActivated.connect(function (win) {
-    try { onWindowActivated(win); } catch (e) { print("LonyTiles: activation handling failed: " + e); }
+    try { onWindowActivated(win); } catch (e) { print("Tilewaffle: activation handling failed: " + e); }
 });
 workspace.screensChanged.connect(function () { clearTracking(); refreshLayoutInheritance(true); regapAll(); });
 workspace.virtualScreenGeometryChanged.connect(function () {
@@ -2636,12 +2636,12 @@ workspace.virtualScreenGeometryChanged.connect(function () {
     const dir = pair[0];
     try {
         registerShortcut(
-            "lonytiles_move_to_tile_" + dir.toLowerCase(),
+            "tilewaffle_move_to_tile_" + dir.toLowerCase(),
             "Move window to " + dir.toLowerCase() + " tile",
             pair[1],
             function () { moveToTileInDirection(workspace.activeWindow, dir); }
         );
     } catch (e) {
-        print("LonyTiles: registerShortcut (" + dir + ") failed: " + e);
+        print("Tilewaffle: registerShortcut (" + dir + ") failed: " + e);
     }
 });

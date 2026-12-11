@@ -1,4 +1,4 @@
-# LonyTiles
+# Tilewaffle
 
 A KWin 6 script that extends native tiling while preserving the `Meta+T` editor, Shift+drag, and drag-to-float.
 
@@ -29,15 +29,15 @@ cmake --build build
 cmake --install build
 ```
 
-Open **System Settings → Window Management → KWin Scripts** and enable **LonyTiles**.
+Open **System Settings → Window Management → KWin Scripts** and enable **Tilewaffle**.
 
-To update, fully quit System Settings, repeat the commands, then reopen it and disable/re-enable LonyTiles. Closing only the configuration dialog leaves the old module cached.
+To update, fully quit System Settings, repeat the commands, then reopen it and disable/re-enable Tilewaffle. Closing only the configuration dialog leaves the old module cached.
 
 CMake configures the module path automatically; no `QT_PLUGIN_PATH` change is needed. Packages must include both components: `kpackagetool6` or a standalone `.kwinscript` archive is insufficient.
 
 ## Configure
 
-Open **KWin Scripts → LonyTiles → Configure**.
+Open **KWin Scripts → Tilewaffle → Configure**.
 
 **Auto-Tiling** and **Layout Inheritance** default to on; **Dynamic Layout**, **Virtual Desktops**, and **Force Padding** default to off. Dynamic Layout and Virtual Desktops require Auto-Tiling; Layout Inheritance works independently. Disabling Auto-Tiling stops automatic placement and maximize/fullscreen handling, but explicit swaps still work.
 
@@ -56,7 +56,7 @@ Exceptions skip auto-tiling, fullscreen desktop moves, minimize/restore handling
 
 ### Apply changes
 
-Save with **Apply** or **OK**, then disable/re-enable LonyTiles or restart the session.
+Save with **Apply** or **OK**, then disable/re-enable Tilewaffle or restart the session.
 
 ## Regression checks
 
@@ -70,23 +70,23 @@ cmake --build build/tests
 ctest --test-dir build/tests --output-on-failure
 ```
 
-For real KWin checks, the live probe tests tile resizing, maximize restoration, and fullscreen/borderless stacking. It temporarily switches desktops and manipulates only windows titled `LonyTiles Live Grid …`. Run while the desktop is idle or in a disposable session:
+For real KWin checks, the live probe tests tile resizing, maximize restoration, and fullscreen/borderless stacking. It temporarily switches desktops and manipulates only windows titled `Tilewaffle Live Grid …`. Run while the desktop is idle or in a disposable session:
 
 ```sh
 mkdir -p build
 g++ -fPIC tests/live-grid-client.cpp -o build/live-grid-client $(pkg-config --cflags --libs Qt6Widgets)
-qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.loadScript "$PWD/tests/live-grid-probe.js" lonytiles-grid-probe
+qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.loadScript "$PWD/tests/live-grid-probe.js" tilewaffle-grid-probe
 qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.start
 QT_QPA_PLATFORM=wayland build/live-grid-client
 journalctl --user --since '-1 minute' --grep='GRIDPROBE (ASSERT|STACK|COMPLETE)'
-qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.unloadScript lonytiles-grid-probe
+qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.unloadScript tilewaffle-grid-probe
 ```
 
 Expect both restore assertions to report `PASS` and both stacking checks to report `ALL_ABOVE=true`. Repeat with `QT_QPA_PLATFORM=xcb` for XWayland clients.
 
 ## Implementation
 
-See [the specification](docs/lonytiles-spec.md) for behavior and edge cases.
+See [the specification](docs/tilewaffle-spec.md) for behavior and edge cases.
 
 ## Credits
 

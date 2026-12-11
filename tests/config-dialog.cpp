@@ -27,7 +27,7 @@ int main(int argc, char **argv) {
     QTemporaryDir dir;
     if (!dir.isValid()) return 2;
     auto config = KSharedConfig::openConfig(dir.filePath("kwinrc"), KConfig::SimpleConfig);
-    KConfigGroup group(config, "Script-lonytiles");
+    KConfigGroup group(config, "Script-tilewaffle");
     KConfigGroup probe(config, "Probe");
     probe.writeEntry("list", QStringList{"/a,b/", "/foo\\d+/", "/a\\\\b/"});
     if (probe.readEntry("list", QString()) != QString::fromLatin1("/a\\,b/,/foo\\\\d+/,/a\\\\\\\\b/")) return 4;

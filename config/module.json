@@ -1,8 +1,8 @@
 {
     "KPlugin": {
-        "Id": "kcm_lonytiles",
-        "Name": "LonyTiles",
-        "Description": "Configure LonyTiles",
+        "Id": "kcm_tilewaffle",
+        "Name": "Tilewaffle",
+        "Description": "Configure Tilewaffle",
         "License": "GPL-3.0-or-later"
     }
 }

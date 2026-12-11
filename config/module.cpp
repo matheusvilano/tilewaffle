@@ -15,7 +15,7 @@
 #include <QUiLoader>
 #include <QVBoxLayout>
 
-class LonyTilesConfig : public KCModule
+class TilewaffleConfig : public KCModule
 {
     Q_OBJECT
 public:
@@ -28,16 +28,16 @@ public:
         QDBusConnection::sessionBus().asyncCall(message);
     }
 
-    LonyTilesConfig(QObject *parent, const KPluginMetaData &data)
+    TilewaffleConfig(QObject *parent, const KPluginMetaData &data)
         : KCModule(qobject_cast<QWidget *>(parent), data)
     {
         auto layout = new QVBoxLayout(widget());
         const auto root = QStandardPaths::locate(QStandardPaths::GenericDataLocation,
-            "kwin/scripts/lonytiles/", QStandardPaths::LocateDirectory);
+            "kwin/scripts/tilewaffle/", QStandardPaths::LocateDirectory);
         QFile ui(root + "contents/ui/config.ui");
         QUiLoader loader;
         if (root.isEmpty() || !ui.open(QIODevice::ReadOnly)) {
-            layout->addWidget(new QLabel(tr("LonyTiles settings files are missing."), widget()));
+            layout->addWidget(new QLabel(tr("Tilewaffle settings files are missing."), widget()));
             return;
         }
         auto form = loader.load(&ui, widget());
@@ -50,10 +50,10 @@ public:
         if (exceptions) setupExceptionsEditor(exceptions);
         QFile xml(root + "contents/config/main.xml");
         auto schema = new KConfigLoader(
-            KConfigGroup(KSharedConfig::openConfig("kwinrc"), "Script-lonytiles"), &xml, this);
+            KConfigGroup(KSharedConfig::openConfig("kwinrc"), "Script-tilewaffle"), &xml, this);
         addConfig(schema, form);
     }
 };
 
-K_PLUGIN_CLASS_WITH_JSON(LonyTilesConfig, "module.json")
+K_PLUGIN_CLASS_WITH_JSON(TilewaffleConfig, "module.json")
 #include "module.moc"

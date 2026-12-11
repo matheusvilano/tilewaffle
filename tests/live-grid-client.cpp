@@ -4,10 +4,10 @@
 #include <array>
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
-    app.setApplicationName("lonytiles-live-check");
+    app.setApplicationName("tilewaffle-live-check");
     std::array<QWidget, 4> windows;
     for (int i = 0; i < 4; ++i) {
-        windows[i].setWindowTitle(QString("LonyTiles Live Grid %1").arg(i));
+        windows[i].setWindowTitle(QString("Tilewaffle Live Grid %1").arg(i));
         windows[i].resize(500, 400);
         windows[i].show();
     }

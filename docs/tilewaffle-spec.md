@@ -1,4 +1,4 @@
-# LonyTiles — Specification
+# Tilewaffle — Specification
 
 A thin, **additive** KWin 6 script that tweaks KWin's tiling without replacing it.
 
@@ -31,7 +31,7 @@ A thin, **additive** KWin 6 script that tweaks KWin's tiling without replacing i
 
 **Fix:** set each `QuickRootTile`'s `padding` to mirror the custom-tiling root's live `padding`, and inset the quick-tiled window's frame by that padding (half on shared edges, full on screen edges). Re-applied whenever the custom padding changes (`paddingChanged`) or on reconfigure.
 
-**Flag:** gated by `forceQuickRootTilePadding` (default `false`). Off (default) → LonyTiles leaves classic quick-tile zones exactly as KWin draws them.
+**Flag:** gated by `forceQuickRootTilePadding` (default `false`). Off (default) → Tilewaffle leaves classic quick-tile zones exactly as KWin draws them.
 
 **Rationale for off-by-default:** KWin ships *Custom Quick Tile* shortcuts that snap to the user's `Meta+T` layout — those are gapped natively (they use the custom tiles). So gapped quick-tiling is already achievable without any script; this flag only adds gaps to the classic 8-zone `Meta+Arrow` quick tiles, which is a niche extra, hence opt-in.
 
@@ -92,11 +92,11 @@ Exception defaults are `org.kde.spectacle` and `org.flameshot.Flameshot`. Existi
 - `autoCreateVirtualDesktops` (bool, default `false`) — switch for feature 5 (auto-create and delete virtual desktops). Requires `autoTiling`; the dialog greys it out when Auto-Tiling is off, and `autoCreateVirtualDesktopsEnabled()` also returns false while `autoTiling` is off, so a stale saved `true` cannot act.
 - `useDynamicTilingLayout` (bool, default `false`) — switch for feature 7. Requires `autoTiling`, with the same dialog grey-out and runtime gate.
 - `exceptions` (StringList) — applications and window-title rules in one list. Application entries match `resourceClass`, `resourceName`, or normalized `desktopFileName` exactly and case-insensitively. `/pattern/` and `/pattern/i` instead match `caption` using JavaScript RegExp, preserving case and supporting only the optional `i` flag. Absolute `.desktop` paths always mean applications. Invalid regex entries are rejected by the editor and ignored at runtime. Rules apply at auto-tiling decisions, not retroactively on title changes.
-- The compiled `kcm_lonytiles` module loads the existing form and adds a custom editor to `KEditListWidget`: a shared text input, Browse, Add, inline validation, and the shared removal list. Browse selects `.desktop` files; it does not execute them or infer `StartupWMClass`. Regex validation uses `QJSEngine` for the same syntax as KWin. Existing StringList entries need no migration. The Examples label is removed.
+- The compiled `kcm_tilewaffle` module loads the existing form and adds a custom editor to `KEditListWidget`: a shared text input, Browse, Add, inline validation, and the shared removal list. Browse selects `.desktop` files; it does not execute them or infer `StartupWMClass`. Regex validation uses `QJSEngine` for the same syntax as KWin. Existing StringList entries need no migration. The Examples label is removed.
 
 **Settings dialog (labels/tooltips).** Short labels: **Auto-Tiling** ("Automatically tile new windows."), **Dynamic Layout** ("Automatically update the tiling layout as needed."), **Virtual Desktops** ("Automatically create and delete Virtual Desktops."), **Force Padding** ("Force padding. Useful if you use Quick Tile shortcuts."). `Dynamic Layout` and `Virtual Desktops` are indented under **Auto-Tiling** (their tickboxes and labels shift right by one checkbox width) and are disabled while it is off: a `.ui` connection (`kcfg_autoTiling.toggled(bool)` → `setEnabled(bool)`) handles live toggling, and `kcfg_autoTiling` is deliberately left `checked=false` in the `.ui` so that `KConfigDialogManager::updateWidgets()` calls `setChecked(true)` (which emits `toggled`) when the saved value is true, enabling the dependents on open; when the saved value is false no signal fires and they stay disabled. `Virtual Desktops` sits directly under `Dynamic Layout`; the independent `Force Padding` follows the indented pair.
 
-**Apply/OK hint.** All settings are read when the script loads, so the dialog carries a note: after clicking **Apply** or **OK**, disable and re-enable LonyTiles (System Settings → KWin Scripts) or restart the session to apply the changes.
+**Apply/OK hint.** All settings are read when the script loads, so the dialog carries a note: after clicking **Apply** or **OK**, disable and re-enable Tilewaffle (System Settings → KWin Scripts) or restart the session to apply the changes.
 
 ### 7. Dynamic tiling layout (opt-in, off by default; requires `autoTiling`)
 When `useDynamicTilingLayout` is on (and `autoTiling` is on), the tile layout is reshaped as windows are opened and closed so the number of tiles tracks the number of windows, capped at **4 (landscape) / 2 (portrait)**, in the canonical forms:
@@ -164,7 +164,7 @@ State is plain data only — desktop ids as strings, output names, rects, boolea
 - Identity: `win.internalId` (stable UUID). KWin exposes it as a UUID object; compare its string representation when matching stored keys.
 - Screen ordering: `workspace.screens`, active = `workspace.activeScreen`.
 
-## Settings (script KConfig group `[Script-lonytiles]`)
+## Settings (script KConfig group `[Script-tilewaffle]`)
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `autoTiling` | bool | `true` | Enable auto-tiling and the automatic behaviors (features 2, 3, 5, 7 & 9); explicit swaps still work |
@@ -177,16 +177,16 @@ State is plain data only — desktop ids as strings, output names, rects, boolea
 *(Quick-tile gap mirrors KWin's native `padding`; no separate value.)*
 
 ## Repository & install
-- Private GitHub repo: `lonytiles`.
+- Project and package ID: `tilewaffle`.
 - Layout (KWin/Script package: `metadata.json` at root, script under `contents/`):
   ```
-  lonytiles/
+  tilewaffle/
     metadata.json          # KPlugin metadata (KWin/Script)
     contents/
       code/main.js         # the script
       config/main.xml      # KConfig schema (autoTiling, useDynamicTilingLayout, forceQuickRootTilePadding, autoCreateVirtualDesktops, exceptions)
       ui/config.ui         # settings dialog (checkboxes + KEditListWidget for exceptions)
-    docs/lonytiles-spec.md # this spec
+    docs/tilewaffle-spec.md # this spec
     README.md
     LICENSE
     .gitignore
@@ -228,7 +228,7 @@ State is plain data only — desktop ids as strings, output names, rects, boolea
 
 ## Related
 - Native gapped quick-tiling: KWin's **Custom Quick Tile** shortcuts snap to the user's `Meta+T` layout (the custom tiles), which already carry the native padding. This is why the classic quick-tile gap is an opt-in extra rather than a core feature.
-- Upstream bug for the gap: KDE **530079** (Quick Tile ignores the padding setting). If merged, the quick-tile-gaps part becomes native; LonyTiles' auto-tile / monitor-move / exceptions remain valuable.
+- Upstream bug for the gap: KDE **530079** (Quick Tile ignores the padding setting). If merged, the quick-tile-gaps part becomes native; Tilewaffle' auto-tile / monitor-move / exceptions remain valuable.
 - Reference implementation for the gaps mechanism: `quicktilegaps` (GPL-3.0), credited in the README.
 
 ## License
