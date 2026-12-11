@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(Tilewaffle VERSION 0.2.0 LANGUAGES CXX)
+project(Tilewaffle VERSION 0.2.1 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_AUTOMOC ON)
 set(QT_DEFAULT_MAJOR_VERSION 6)

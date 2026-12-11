@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1
+
+### Fixed
+- Separate the Exceptions section with header spacing matching Setup Tools and remove its trailing colon.
+
 ## 0.2.0
 
 ### Added

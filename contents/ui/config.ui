@@ -153,10 +153,17 @@
     </widget>
    </item>
    <item>
+    <spacer name="exceptionsSpacing">
+     <property name="orientation"><enum>Qt::Vertical</enum></property>
+     <property name="sizeType"><enum>QSizePolicy::Fixed</enum></property>
+     <property name="sizeHint" stdset="0"><size><width>0</width><height>12</height></size></property>
+    </spacer>
+   </item>
+   <item>
     <widget class="QLabel" name="exceptionsLabel">
      <property name="font"><font><bold>true</bold></font></property>
      <property name="text">
-       <string>Exceptions (no automatic window handling):</string>
+       <string>Exceptions (no automatic window handling)</string>
      </property>
     </widget>
    </item>
