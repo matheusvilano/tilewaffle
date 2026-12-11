@@ -85,6 +85,8 @@ On a native move of a custom-tiled window to another desktop, queue a plain wind
 
 ### 6. Exceptions + switches
 
+KDE's authentication agent (`org.kde.polkit-kde-authentication-agent-1`) is always excluded from automatic handling, independently of the configured Exceptions list. On Wayland its password prompt reports `normalWindow=true` with dialog, transient, modal, and popup flags all false. Match its exact class/instance/normalized desktop-file ID, never a password-related title or substring. Explicit tile actions remain available.
+
 Exception defaults are `org.kde.spectacle` and `org.flameshot.Flameshot`. Existing saved lists, including explicitly empty lists, override defaults. Read KConfig StringLists using a **string** default: QJSEngine arrays are unsupported QVariant defaults in KWin's `readConfig` and return `undefined` for saved lists. Decode escaped commas and backslashes to preserve title regexes. The configuration module notifies KWin to reconfigure after saving.
 
 - `autoTiling` (bool, default `true`) — master switch for features 2, 3, 4, 5 & 7.
@@ -149,6 +151,17 @@ A lone tile with padding greater than the 4 px tolerance can still be outgrown: 
 - A tiled window that requests true fullscreen is always given the game treatment, even if the user explicitly tiled it.
 
 State is plain data only — desktop ids as strings, output names, rects, booleans — never a KWin object.
+
+### 10. Custom tiling shortcut setup
+
+- The configuration form uses **Tiling / Layout**, **Exceptions**, and **Setup Tools** headings to visually separate behavior settings, exclusions, and shortcut setup.
+- **Set Shortcuts**, under **Setup Tools**, is independent of Auto-Tiling and immediately transfers all current bindings from KWin's four `Window Quick Tile Left/Right/Top/Bottom` actions to the matching `Window Custom Quick Tile …` actions. It does not assume Meta+Arrow, alter defaults, or touch diagonal actions. Existing destination bindings are merged without duplicates.
+- A preview lists all eight actions and their current/proposed bindings. Cancel makes no changes. Unassigned source actions are a no-op, not an invitation to take Meta+Arrow from another action.
+- Use the running KGlobalAccel service's `shortcutKeys`, `setForeignShortcutKeys`, and `globalShortcutAvailable` D-Bus methods. The foreign setter persists assignments and emits `yourShortcutsChanged` so KWin updates immediately. Preserve full multi-chord sequences using the modern `a(ai)` wire format; do not edit `kglobalshortcutsrc` directly or register competing KWin actions.
+- Validate registered actions, reread the preview snapshot before writing, clear changed assignments before transferring, reject conflicts, and verify read-back. On failure, attempt to restore the snapshot and report restoration failures explicitly.
+- Save plain portable key sequences in `tilewaffle-shortcutsrc` before applying. **Unset Shortcuts** previews the reverse operation and restores only when the eight current assignments still match the saved post-setup snapshot; otherwise it refuses rather than overwrite subsequent edits. Undo survives closing the dialog. Global shortcut changes remain after disabling Tilewaffle and are independent of Apply, Cancel on the main settings dialog, and Restore Defaults.
+- Both buttons have short tooltips and extended What's This/Shift help. Setup's extended help explains that regular Quick Tile ignores the custom layout and breaks Tilewaffle's layout-based tiling, and that replacing the invoked actions with Custom Quick Tile fixes it.
+- Tests cover retained destination keys, multi-chord sequences, empty sources, repeated setup, stale snapshots, conflict/failure restoration, tooltips, and an opt-in live D-Bus round-trip using an isolated temporary component.
 
 ## Design / mechanism (KWin 6 scripting API)
 

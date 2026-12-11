@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "exceptionseditor.h"
+#include "tilingshortcuts.h"
 #include <KCModule>
 #include <KConfigGroup>
 #include <KConfigLoader>
@@ -48,6 +49,7 @@ public:
         layout->addWidget(form);
         auto exceptions = form->findChild<KEditListWidget *>("kcfg_exceptions");
         if (exceptions) setupExceptionsEditor(exceptions);
+        setupTilingShortcuts(form);
         QFile xml(root + "contents/config/main.xml");
         auto schema = new KConfigLoader(
             KConfigGroup(KSharedConfig::openConfig("kwinrc"), "Script-tilewaffle"), &xml, this);

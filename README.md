@@ -67,11 +67,45 @@ The **folder button** chooses a desktop file; **+** or **Enter** adds an entry. 
 
 Defaults exclude **Spectacle** (`org.kde.spectacle`) and **Flameshot** (`org.flameshot.Flameshot`) to keep capture overlays in place. Existing saved lists are preserved; **Restore Defaults** loads both.
 
+KDE authentication prompts are always excluded from automatic handling, even with an empty Exceptions list.
+
 Exceptions skip auto-tiling, fullscreen desktop moves, minimize/restore handling, focus-loss maximize restoration, forced padding, and automatic group raising. Explicitly tiled exceptions still share layout/padding; already-managed fullscreen sessions complete desktop cleanup on exit.
+
+### Tiling shortcuts
+
+Under **Setup Tools**, **Set Shortcuts** previews and transfers your directional Quick Tile bindings (usually `Meta+Arrow`) to KWin's Custom Quick Tile actions. Regular Quick Tile ignores the custom layout; Custom Quick Tile follows it. Existing Custom bindings are preserved. **Unset Shortcuts** restores the previous bindings unless they have since been edited. These global shortcut changes apply immediately and persist even when Tilewaffle is disabled.
 
 ### Apply changes
 
 Save with **Apply** or **OK**, then disable/re-enable Tilewaffle or restart the session.
+
+## Useful Default KDE Shortcuts
+
+`Meta` is usually the Windows/Super key; `Arrow` means any direction. These are Plasma defaults—check **System Settings → Keyboard → Shortcuts** for your actual bindings.
+
+### Core and navigation
+
+| Shortcut | Action |
+|---|---|
+| `Meta+T` | Open the custom tile editor. Turn **Dynamic Layout** off to keep a manually designed layout; the editor still opens with it on, but automatic layout changes can rebuild the structure. |
+| `Meta+D` | Peek at the desktop. |
+| `Meta+W` | Toggle Overview. |
+| `Meta+G` | Toggle the virtual-desktop grid view. |
+| `Meta+Ctrl+Arrow` | Switch to the desktop in that direction (depends on the desktop grid). |
+| `Meta+Alt+Arrow` | Focus the window in that direction. |
+| `Alt+Tab` / `Alt+Shift+Tab` | Cycle windows forward / backward. |
+
+### Window management
+
+| Shortcut or gesture | Action |
+|---|---|
+| `Meta+Arrow` | Regular Quick Tile by default; **Custom Quick Tile after shortcut setup above**, following your layout. |
+| `Meta+Shift+Left/Right` | Move the window to the previous/next monitor—not spatial Up/Down. Tilewaffle handles destination tiling. |
+| `Meta+Ctrl+Shift+Arrow` | Move the window to a desktop in that direction. Tilewaffle handles destination tiling. |
+| Drag the titlebar without Shift | Detach a tiled window; drop away from screen edges to leave it floating. |
+| Hold Shift while dragging the titlebar onto a tile | Tile the window; Tilewaffle swaps it with an occupant. |
+
+**Tilewaffle shortcut:** `Meta+Shift+Alt+Arrow` moves to the nearest aligned tile, swapping if occupied. This is separate from KDE's Custom Quick Tile action.
 
 ## Regression checks
 
@@ -83,6 +117,13 @@ With Qt 6 Test installed, check settings editing, validation, persistence, and t
 cmake -S tests -B build/tests
 cmake --build build/tests
 ctest --test-dir build/tests --output-on-failure
+```
+
+An optional live shortcut API check reads KWin's eight directional actions, then tests transfer/undo (including multi-chord keys) in a temporary component, without changing KWin's bindings:
+
+```sh
+cmake --build build/tests --target live-shortcuts
+./build/tests/live-shortcuts
 ```
 
 For real KWin checks, the live probe tests tile resizing, maximize restoration, and fullscreen/borderless stacking. It temporarily switches desktops and manipulates only windows titled `Tilewaffle Live Grid …`. Run while the desktop is idle or in a disposable session:

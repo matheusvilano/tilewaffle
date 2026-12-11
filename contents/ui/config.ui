@@ -8,6 +8,12 @@
  <widget class="QWidget" name="Form">
   <layout class="QVBoxLayout" name="layout">
    <item>
+    <widget class="QLabel" name="tilingLayoutHeading">
+     <property name="text"><string>Tiling / Layout</string></property>
+     <property name="font"><font><bold>true</bold></font></property>
+    </widget>
+   </item>
+   <item>
     <widget class="QCheckBox" name="kcfg_autoTiling">
      <property name="text">
       <string>Auto-Tiling</string>
@@ -148,6 +154,7 @@
    </item>
    <item>
     <widget class="QLabel" name="exceptionsLabel">
+     <property name="font"><font><bold>true</bold></font></property>
      <property name="text">
        <string>Exceptions (no automatic window handling):</string>
      </property>
@@ -159,6 +166,38 @@
         <string>Exclude applications or window titles from automatic handling.</string>
      </property>
     </widget>
+   </item>
+   <item>
+    <spacer name="setupToolsSpacing">
+     <property name="orientation"><enum>Qt::Vertical</enum></property>
+     <property name="sizeType"><enum>QSizePolicy::Fixed</enum></property>
+     <property name="sizeHint" stdset="0"><size><width>0</width><height>12</height></size></property>
+    </spacer>
+   </item>
+   <item>
+    <widget class="QLabel" name="setupToolsHeading">
+     <property name="text"><string>Setup Tools</string></property>
+     <property name="font"><font><bold>true</bold></font></property>
+    </widget>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="tilingShortcutsRow">
+     <item>
+      <widget class="QPushButton" name="customTilingShortcuts">
+       <property name="text"><string>Set Shortcuts</string></property>
+       <property name="toolTip"><string>Move directional shortcuts to Custom Quick Tile.</string></property>
+       <property name="whatsThis"><string>Regular (non-Custom) Quick Tile actions ignore the desktop's custom layout and break Tilewaffle's layout-based tiling. This setup fixes that by replacing the regular Quick Tile actions invoked by your Left, Right, Top, and Bottom shortcuts with their corresponding Custom Quick Tile actions, which follow the layout. Preview and confirm the transfer of your existing keys (usually Meta+Arrow); existing Custom bindings are preserved. Changes apply immediately to global KWin shortcuts and persist even when Tilewaffle is disabled. Undo restores previous bindings only if they have not been edited since setup.</string></property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="undoTilingShortcuts">
+       <property name="text"><string>Unset Shortcuts</string></property>
+       <property name="toolTip"><string>Restore the shortcuts saved before setup.</string></property>
+       <property name="whatsThis"><string>Preview and restore the previous directional KWin shortcuts. Undo will not overwrite shortcuts edited after setup. Shortcut changes are immediate and independent of Tilewaffle's Apply and Restore Defaults buttons.</string></property>
+       <property name="enabled"><bool>false</bool></property>
+      </widget>
+     </item>
+    </layout>
    </item>
    <item>
     <widget class="QLabel" name="applyHint">

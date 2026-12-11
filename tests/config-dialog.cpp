@@ -152,6 +152,18 @@ int main(int argc, char **argv) {
         else ok = ok && QToolTip::text() == exceptionTooltip;
     }
     ok = ok && !list->whatsThis().isEmpty();
+    auto shortcutSetup = form->findChild<QPushButton *>("customTilingShortcuts");
+    auto shortcutUndo = form->findChild<QPushButton *>("undoTilingShortcuts");
+    ok = ok && shortcutSetup && shortcutUndo && shortcutSetup->isEnabled()
+        && !shortcutSetup->toolTip().isEmpty()
+        && shortcutSetup->whatsThis().contains("break Tilewaffle")
+        && shortcutSetup->whatsThis().contains("Custom Quick Tile")
+        && !shortcutUndo->toolTip().isEmpty() && !shortcutUndo->whatsThis().isEmpty();
+    if (shortcutSetup) {
+        QHelpEvent hover(QEvent::ToolTip, QPoint(8, 8), shortcutSetup->mapToGlobal(QPoint(8, 8)));
+        QApplication::sendEvent(shortcutSetup, &hover);
+        ok = ok && QToolTip::text() == shortcutSetup->toolTip();
+    }
     for (auto box : form->findChildren<QCheckBox *>()) {
         // Both the indicator and label resolve to the checkbox's tooltip.
         for (const QPoint point : {QPoint(8, box->height()/2), QPoint(40, box->height()/2)}) {

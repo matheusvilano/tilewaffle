@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(Tilewaffle VERSION 0.1.0 LANGUAGES CXX)
+project(Tilewaffle VERSION 0.2.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_AUTOMOC ON)
 set(QT_DEFAULT_MAJOR_VERSION 6)
@@ -12,7 +12,8 @@ find_package(KF6Config REQUIRED)
 find_package(KF6ConfigWidgets REQUIRED)
 find_package(KF6KCMUtils REQUIRED)
 find_package(KF6WidgetsAddons REQUIRED)
-add_library(kcm_tilewaffle MODULE config/module.cpp config/exceptionseditor.cpp)
+add_library(kcm_tilewaffle MODULE config/module.cpp config/exceptionseditor.cpp
+    config/tilingshortcuts.cpp config/shortcuttransfer.cpp)
 target_link_libraries(kcm_tilewaffle PRIVATE Qt6::Widgets Qt6::UiTools Qt6::Qml Qt6::DBus
     KF6::CoreAddons KF6::ConfigCore KF6::ConfigGui KF6::ConfigWidgets
     KF6::KCMUtils KF6::WidgetsAddons)
