@@ -17,5 +17,6 @@
     "X-Plasma-API": "javascript",
     "X-Plasma-MainScript": "code/main.js",
     "X-KDE-ConfigModule": "kwin/effects/configs/kcm_tilewaffle",
+    "X-DocPath": "https://github.com/matheusvilano/tilewaffle#configure",
     "X-Plasma-API-Minimum-Version": "6.3"
 }

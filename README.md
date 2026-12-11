@@ -19,6 +19,21 @@ A KWin 6 script that extends native tiling while preserving the `Meta+T` editor,
 
 Requires **Plasma 6 (KWin 6.3+), Wayland**.
 
+### Arch Linux / AUR (recommended)
+
+Install [`kwin-tilewaffle`](https://aur.archlinux.org/packages/kwin-tilewaffle) with an AUR helper:
+
+```sh
+paru -S kwin-tilewaffle
+# or: yay -S kwin-tilewaffle
+```
+
+The package tracks tagged releases, not the development branch. Open **System Settings → Window Management → KWin Scripts** and enable **Tilewaffle**.
+
+### Build from a release
+
+Download a [release](https://github.com/matheusvilano/tilewaffle/releases) and extract it before running the commands below. `main` is development code and may be unstable.
+
 Build dependencies: CMake, a C++17 compiler, Extra CMake Modules, Qt 6 Widgets/UiTools/Qml/DBus, and KDE Frameworks 6 CoreAddons, Config, ConfigWidgets, KCMUtils, and WidgetsAddons development packages.
 
 Install the script and compiled settings module together:
@@ -29,9 +44,9 @@ cmake --build build
 cmake --install build
 ```
 
-Open **System Settings → Window Management → KWin Scripts** and enable **Tilewaffle**.
+To update, fully quit System Settings, update through your AUR helper or rebuild the new release, then reopen it and disable/re-enable Tilewaffle. Closing only the configuration dialog leaves the old module cached.
 
-To update, fully quit System Settings, repeat the commands, then reopen it and disable/re-enable Tilewaffle. Closing only the configuration dialog leaves the old module cached.
+If switching from a local source installation to AUR, remove its files under `~/.local/share/kwin/scripts/tilewaffle` and `~/.local/lib/plugins/kwin/effects/configs/libkcm_tilewaffle.so` first; user-local files override the system package.
 
 CMake configures the module path automatically; no `QT_PLUGIN_PATH` change is needed. Packages must include both components: `kpackagetool6` or a standalone `.kwinscript` archive is insufficient.
 

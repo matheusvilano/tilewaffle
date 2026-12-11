@@ -4,5 +4,6 @@
         "Name": "Tilewaffle",
         "Description": "Configure Tilewaffle",
         "License": "GPL-3.0-or-later"
-    }
+    },
+    "X-DocPath": "https://github.com/matheusvilano/tilewaffle#configure"
 }

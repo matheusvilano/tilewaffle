@@ -139,7 +139,7 @@
       <string>Layout Inheritance</string>
      </property>
      <property name="toolTip">
-      <string>Share padding across desktops, initially from the first desktop. With Dynamic Layout off, new desktops also copy its layout; existing layouts stay independent.</string>
+       <string>Share padding and inherit layouts across desktops.</string>
      </property>
      <property name="checked">
       <bool>true</bool>
@@ -156,7 +156,7 @@
    <item>
     <widget class="KEditListWidget" name="kcfg_exceptions">
      <property name="toolTip">
-       <string>Skip automatic tiling, fullscreen desktop moves, maximize restoration, and forced padding. Explicit tiling actions still work. Enter an application ID, .desktop path, or /pattern/ for window titles; add i to ignore case.</string>
+        <string>Exclude applications or window titles from automatic handling.</string>
      </property>
     </widget>
    </item>
